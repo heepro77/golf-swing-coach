@@ -1,5 +1,5 @@
 /* 골프 스윙 체크 — 앱 셸 캐시. 앱을 고치면 CACHE 버전과 index.html의 ?v= 를 함께 올립니다. */
-const CACHE = 'gsc-v2';
+const CACHE = 'gsc-v3';
 const SHELL = [
   './',
   './index.html',
@@ -55,7 +55,7 @@ self.addEventListener('fetch', e => {
   // 같은 출처 정적 파일: 캐시 우선 + 백그라운드 갱신
   if (url.origin === location.origin) {
     e.respondWith((async () => {
-      const cached = await caches.match(req, { ignoreSearch: req.destination === 'script' || req.destination === 'style' });
+      const cached = await caches.match(req);
       if (cached) {
         fetch(req).then(r => { if (r && r.ok) caches.open(CACHE).then(c => c.put(req, r)); }).catch(() => {});
         return cached;
