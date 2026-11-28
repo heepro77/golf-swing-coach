@@ -181,6 +181,8 @@ function waitSeeked() {
 async function detectCurrent(maxW = 640) {
   if (!poseReady) return null;
   await waitSeeked();
+  await nextFrame();
+  if (video.seeking) await waitSeeked();
   if (!drawFrameToWork(maxW)) return null;
   const t0 = performance.now();
   let res;
@@ -292,7 +294,8 @@ function seekTo(t) {
       if (done) return;
       done = true;
       video.removeEventListener('seeked', finish);
-      resolve();
+      // 디코더가 새 프레임을 그린 뒤에 resolve (그 전에 drawImage 하면 이전 프레임이 잡힘)
+      nextFrame().then(() => resolve());
     };
     video.addEventListener('seeked', finish);
     video.currentTime = target;
@@ -1015,14 +1018,18 @@ $('#btnBackHome').onclick = () => { stopPlayback(); show('home'); };
 $('#btnPlay').onclick = togglePlay;
 $('#btnPrev').onclick = () => stepFrame(-1);
 $('#btnNext').onclick = () => stepFrame(1);
+let scrubTimer = null;
 $('#seek').oninput = e => {
   if (!state.duration) return;
   stopPlayback();
   const t = state.duration * (Number(e.target.value) / 1000);
   video.currentTime = t;
+  state.lmStale = true;
   $('#timeNow').textContent = fmt(t);
+  clearTimeout(scrubTimer);
+  scrubTimer = setTimeout(() => refreshFrameAnalysis(), 220);
 };
-$('#seek').onchange = () => refreshFrameAnalysis();
+$('#seek').onchange = async () => { clearTimeout(scrubTimer); await seekTo(video.currentTime); refreshFrameAnalysis(); };
 video.addEventListener('pause', () => { if (state.playing) { state.playing = false; setPlayIcon(); } refreshFrameAnalysis(); });
 
 $$('#speeds button').forEach(b => b.onclick = async () => {
