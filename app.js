@@ -2,7 +2,7 @@
  * app.js — 골프 스윙 체크 PWA
  * 영상 선택 → 프레임 이동 → MediaPipe Pose Landmarker 분석 → 4구간 캡처 → 수치·피드백 → localStorage 기록/비교
  */
-import { summarize, compare, buildAnalysis, trajectoryStats } from './analysis.js';
+import { summarize, compare, buildAnalysis, trajectoryStats } from './analysis.js?v=6';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -215,6 +215,8 @@ async function loadFile(file) {
   state.fps = 30;
   state.recordId = null;
   $('#memo').value = '';
+  $('#timeNow').textContent = '0.00s';
+  $('#seek').value = 0;
   $('#fileMeta').textContent = file.name.length > 26 ? file.name.slice(0, 24) + '…' : file.name;
   show('analyze');
   $('#tabbar').classList.add('hidden');

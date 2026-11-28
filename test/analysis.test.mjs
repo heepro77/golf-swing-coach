@@ -157,3 +157,28 @@ test('buildAnalysis: 비현실적 수치(머리 48% 이동)면 진단 대신 재
   assert.match(a.verdict, /다시 캡처/);
   assert.ok(a.notes.some(n => n.includes('비현실적')));
 });
+
+const baseSummary = (over = {}) => ({
+  head: { x: 0.5, y: 0.3 }, sh: { x: 0.5, y: 0.4 }, hip: { x: 0.5, y: 0.6 },
+  torso: 0.2, spine: 20, shoulder: 30, pelvis: 20, kneeL: 160, kneeR: 160,
+  wrist: { x: 0.5, y: 0.5 }, shWidth: 0.12, hipWidth: 0.1,
+  ankleMid: { x: 0.5, y: 0.9 }, footY: 0.95, confidence: 0.95, ...over
+});
+
+test('buildAnalysis: 골반이 141° 회전해도 신뢰도 판정은 유지하고 행은 "판단 어려움"', () => {
+  const A = baseSummary();
+  const C = baseSummary({ pelvis: 9, head: { x: 0.5, y: 0.3 } });
+  const out = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: C } }, view: '후면' });
+  assert.notEqual(out.unreliable, true);
+  const row = out.rows.find(r => r.label === '골반 기울기');
+  assert.equal(row.level, 'warn');
+  assert.match(row.hint, /회전/);
+});
+
+test('buildAnalysis: 어깨 70° 회전도 진단을 막지 않는다', () => {
+  const A = baseSummary();
+  const C = baseSummary({ shoulder: -40 });
+  const out = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: C } }, view: '후면' });
+  assert.notEqual(out.unreliable, true);
+  assert.ok(out.rows.find(r => r.label === '어깨 기울기').hint.includes('회전'));
+});
