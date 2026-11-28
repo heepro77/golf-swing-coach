@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>골프 스윙 체크 — AI 자세 분석</title>
-<meta name="description" content="스윙 영상을 올리면 AI가 관절·척추선·머리 위치를 표시하고 어드레스 대비 임팩트 자세를 비교해 주는 골프 스윙 자세 체크 앱.">
+<title>하루 운동 루틴 — 스트레칭·기본운동·골프연습</title>
+<meta name="description" content="아침 스트레칭·기본운동·골프연습을 하루 루틴으로 체크하고, AI 스윙 자세 분석까지 한 앱에서. 기록은 기기에만 저장됩니다.">
 <meta name="theme-color" content="#07130f">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
@@ -12,71 +12,189 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="스윙체크">
-<link rel="stylesheet" href="./styles.css?v=7">
+<meta name="apple-mobile-web-app-title" content="하루루틴">
+<link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
 <div id="app">
 
   <header class="top">
     <div class="brand">
-      <span class="mark" aria-hidden="true">⛳</span>
-      <div class="ttl"><b>골프 스윙 체크</b><small id="aiStatus">AI 모델 준비 중…</small></div>
+      <span class="mark" aria-hidden="true">🌅</span>
+      <div class="ttl"><b>하루 운동 루틴</b><small id="headSub">오늘도 가볍게 시작</small></div>
     </div>
     <button class="icon-btn" id="btnGuide" aria-label="설정·안내">⚙︎</button>
   </header>
 
   <main id="main">
 
-    <!-- ================= 홈 ================= -->
-    <section id="view-home" class="view">
-      <div class="hero">
-        <h1>스윙 영상 하나로<br><em>자세를 숫자로</em> 확인</h1>
-        <p class="hero-sub">AI가 관절을 찾아 스켈레톤·머리 고정·척추선을 그리고, 어드레스 대비 임팩트 자세를 비교합니다.</p>
-        <button class="primary big" id="btnPick">
-          <span class="ico">📹</span> 스윙 영상 선택
+    <!-- ================= 오늘 ================= -->
+    <section id="view-today" class="view">
+      <div class="today-hero">
+        <div class="th-top">
+          <div>
+            <div class="th-date" id="todayDate">—</div>
+            <div class="th-sub">오늘의 루틴</div>
+          </div>
+          <div class="streak" id="streakBadge" title="연속 달성">🔥 0일</div>
+        </div>
+        <div class="th-main">
+          <div class="ring">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+              <circle cx="60" cy="60" r="52" class="ring-fg" id="ringFg"></circle>
+            </svg>
+            <div class="ring-label"><b id="todayPct">0%</b><small id="todayCount">0 / 0</small></div>
+          </div>
+          <div class="th-msg">
+            <b id="todayMsgTitle">시작해 볼까요?</b>
+            <p id="todayMsgBody">아침 스트레칭부터 하나씩 체크해 보세요.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 아침 스트레칭 -->
+      <div class="card part" data-part="morning">
+        <div class="part-head">
+          <div class="ph-l">
+            <span class="ph-emoji">🌅</span>
+            <div><b>아침 스트레칭</b><small id="cnt-morning">0 / 0</small></div>
+          </div>
+          <div class="ph-right"><span class="ph-pct" id="pct-morning">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
+        </div>
+        <div class="pbar"><i id="bar-morning"></i></div>
+        <div class="items" id="list-morning"></div>
+        <p class="part-note">관절을 부드럽게 깨우는 동작만 모았습니다. 통증이 있으면 범위를 줄이세요.</p>
+      </div>
+
+      <!-- 기본운동 -->
+      <div class="card part" data-part="basic">
+        <div class="part-head">
+          <div class="ph-l">
+            <span class="ph-emoji">💪</span>
+            <div><b>기본운동</b><small id="cnt-basic">0 / 0</small></div>
+          </div>
+          <div class="ph-right"><span class="ph-pct" id="pct-basic">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
+        </div>
+        <div class="pbar"><i id="bar-basic"></i></div>
+        <div class="items" id="list-basic"></div>
+        <p class="part-note">무릎·발목에 무리 없는 범위에서. 세트 사이 60초 휴식.</p>
+      </div>
+
+      <!-- 골프연습 -->
+      <div class="card part" data-part="golf">
+        <div class="part-head">
+          <div class="ph-l">
+            <span class="ph-emoji">⛳</span>
+            <div><b>골프연습</b><small id="cnt-golf">0 / 0</small></div>
+          </div>
+          <div class="ph-right"><span class="ph-pct" id="pct-golf">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
+        </div>
+        <div class="pbar"><i id="bar-golf"></i></div>
+        <div class="items" id="list-golf"></div>
+        <button class="swing-btn" id="btnOpenSwing">
+          <span class="sb-ico">🎥</span>
+          <span class="sb-txt"><b>AI 스윙 자세 체크</b><small id="aiStatus">AI 모델 준비 중…</small></span>
+          <span class="sb-arrow">›</span>
         </button>
-        <p class="tiny">갤러리에서 고르거나 지금 촬영 · MP4(H.264) 권장 · 3~6초</p>
+      </div>
+
+      <p class="foot-note">기록은 이 기기 브라우저에만 저장됩니다.</p>
+    </section>
+
+    <!-- ================= 기록 ================= -->
+    <section id="view-records" class="view hidden">
+      <div class="bar"><h2>운동 기록</h2><span class="bar-right" id="recMonthSum"></span></div>
+
+      <div class="card">
+        <div class="cal-head">
+          <button class="cal-nav" id="calPrev" aria-label="이전 달">‹</button>
+          <b id="calTitle">—</b>
+          <button class="cal-nav" id="calNext" aria-label="다음 달">›</button>
+        </div>
+        <div class="cal-week">
+          <span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span>
+        </div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="cal-legend">
+          <span><i class="dot m"></i>아침</span>
+          <span><i class="dot b"></i>기본</span>
+          <span><i class="dot g"></i>골프</span>
+          <span><i class="dot all"></i>올클리어</span>
+        </div>
+      </div>
+
+      <div class="card hidden" id="dayDetailCard">
+        <div class="card-head"><h2 id="dayDetailTitle">날짜</h2><button class="link" id="dayDetailClose">닫기</button></div>
+        <div id="dayDetailBody"></div>
       </div>
 
       <div class="card">
-        <div class="row-label">클럽</div>
-        <div class="chips" id="clubChips">
-          <button class="chip on" data-club="드라이버">드라이버</button>
-          <button class="chip" data-club="아이언">아이언</button>
-          <button class="chip" data-club="웨지">웨지</button>
-          <button class="chip" data-club="퍼터">퍼터</button>
+        <div class="card-head">
+          <h2>스윙 분석 기록</h2>
+          <div class="head-actions">
+            <button class="link" id="btnCompareMode">⇄ 비교</button>
+          </div>
         </div>
-        <div class="row-label">촬영 방향</div>
-        <div class="chips" id="angleChips">
-          <button class="chip on" data-angle="후면">후면 (타깃 방향)</button>
-          <button class="chip" data-angle="정면">정면</button>
+        <div class="compare-bar hidden" id="compareBar">
+          <span id="compareCount">0 / 2 선택</span>
+          <button class="ghost" id="btnCompareCancel">취소</button>
         </div>
-        <p class="hint" id="angleHint">후면 촬영은 척추 기울기·머리 고정을 보기에 가장 좋습니다. 카메라를 가슴 높이에 두고 정면으로 세워 주세요.</p>
+        <div id="recordList"></div>
       </div>
 
-      <div class="card" id="recentCard">
-        <div class="card-head">
-          <h2>최근 기록</h2>
-          <button class="link" data-goto="records">전체 보기 ›</button>
-        </div>
-        <div id="recentList" class="recent"></div>
+      <div class="card stat-card" id="monthStats"></div>
+    </section>
+
+    <!-- ================= 루틴 편집 ================= -->
+    <section id="view-routine" class="view hidden">
+      <div class="bar"><h2>루틴 편집</h2><span class="bar-right"><button class="link" id="btnRoutineGuide">촬영 팁·설정 ›</button></span></div>
+      <div class="chips" id="editTabs">
+        <button class="chip on" data-edit="morning">🌅 아침 스트레칭</button>
+        <button class="chip" data-edit="basic">💪 기본운동</button>
+        <button class="chip" data-edit="golf">⛳ 골프연습</button>
+      </div>
+      <div class="card">
+        <div class="edit-list" id="editList"></div>
+        <button class="primary" id="btnAddItem">＋ 항목 추가</button>
+        <p class="hint">위·아래 버튼으로 순서를 바꾸고, 항목을 눌러 수정할 수 있습니다. 체크 기록은 그대로 유지됩니다.</p>
+      </div>
+      <div class="card">
+        <button class="ghost wide" id="btnResetRoutine">기본 루틴으로 되돌리기</button>
+        <p class="tiny">항목 구성만 처음 값으로 돌아가고, 지난 체크 기록은 남습니다.</p>
       </div>
     </section>
 
-    <!-- ================= 분석 ================= -->
-    <section id="view-analyze" class="view hidden">
+    <!-- ================= 스윙 분석 ================= -->
+    <section id="view-analyze" class="view hidden no-video">
       <div class="bar">
-        <button class="ghost" id="btnBackHome">‹ 홈</button>
+        <button class="ghost" id="btnBackHome">‹ 오늘</button>
         <span class="filemeta" id="fileMeta">스윙 영상</span>
         <button class="ghost gold" id="btnSaveTop">저장</button>
+      </div>
+
+      <div class="swing-setup">
+        <button class="pick-btn" id="btnPick">📹 스윙 영상 선택</button>
+        <div class="setup-rows">
+          <div class="chips tight" id="clubChips">
+            <button class="chip on" data-club="드라이버">드라이버</button>
+            <button class="chip" data-club="아이언">아이언</button>
+            <button class="chip" data-club="웨지">웨지</button>
+            <button class="chip" data-club="퍼터">퍼터</button>
+          </div>
+          <div class="chips tight" id="angleChips">
+            <button class="chip on" data-angle="후면">후면 (타깃)</button>
+            <button class="chip" data-angle="정면">정면</button>
+          </div>
+        </div>
+        <p class="tiny" id="angleHint">후면 촬영은 척추 기울기·머리 고정을 보기에 가장 좋습니다. 카메라를 가슴 높이에 세워 주세요.</p>
       </div>
 
       <div class="stage" id="stage">
         <video id="video" playsinline webkit-playsinline muted preload="auto"></video>
         <canvas id="drawCanvas"></canvas>
         <canvas id="overlay"></canvas>
-        <div class="stage-msg" id="stageMsg">영상을 불러오는 중…</div>
+        <div class="stage-msg" id="stageMsg">스윙 영상을 선택해 주세요</div>
       </div>
 
       <div class="transport">
@@ -147,22 +265,10 @@
         <button class="primary" id="btnSave">이 스윙 저장하기</button>
         <p class="tiny">저장하면 기기(브라우저)에만 보관되고, 기록에서 나란히 비교할 수 있습니다.</p>
       </div>
+      <div id="recentList" hidden></div>
     </section>
 
-    <!-- ================= 기록 ================= -->
-    <section id="view-records" class="view hidden">
-      <div class="bar">
-        <h2>내 스윙 기록</h2>
-        <button class="ghost" id="btnCompareMode">⇄ 비교</button>
-      </div>
-      <div class="compare-bar hidden" id="compareBar">
-        <span id="compareCount">0 / 2 선택</span>
-        <button class="ghost" id="btnCompareCancel">취소</button>
-      </div>
-      <div id="recordList"></div>
-    </section>
-
-    <!-- ================= 상세 ================= -->
+    <!-- ================= 스윙 상세 ================= -->
     <section id="view-detail" class="view hidden">
       <div class="bar">
         <button class="ghost" id="btnDetailBack">‹ 기록</button>
@@ -172,7 +278,7 @@
       <div id="detailBody"></div>
     </section>
 
-    <!-- ================= 비교 ================= -->
+    <!-- ================= 스윙 비교 ================= -->
     <section id="view-compare" class="view hidden">
       <div class="bar">
         <button class="ghost" id="btnCompareBack">‹ 기록</button>
@@ -182,17 +288,17 @@
       <div id="compareBody"></div>
     </section>
 
-    <!-- ================= 안내 ================= -->
+    <!-- ================= 안내 · 설정 ================= -->
     <section id="view-guide" class="view hidden">
       <div class="bar"><h2>촬영 팁 · 설정</h2><span></span></div>
 
       <div class="card">
-        <h2 class="h2">이렇게 찍으면 잘 나옵니다</h2>
+        <h2 class="h2">스윙 촬영 팁</h2>
         <ol class="steps">
           <li><b>카메라를 세워 주세요.</b> 삼각대나 물병에 기대어 가슴 높이, 몸에서 2.5~3m.</li>
           <li><b>후면(타깃 방향)</b>에서 찍으면 척추각·머리 고정이 잘 보입니다. 정면은 좌우 밸런스용.</li>
-          <li><b>전신이 화면에 다 들어오게</b> — 머리부터 발끝까지, 어깨 너머 여유 조금.</li>
-          <li><b>3~6초</b>면 충분합니다. 어드레스에서 1초 정도 정지 후 스윙하세요.</li>
+          <li><b>전신이 화면에 다 들어오게</b> — 머리부터 발끝까지.</li>
+          <li><b>3~6초</b>면 충분합니다. 어드레스에서 1초 정지 후 스윙하세요.</li>
           <li>밝은 곳에서, 그림자가 몸을 가리지 않게. 역광은 피하세요.</li>
         </ol>
       </div>
@@ -209,7 +315,10 @@
         </label>
         <div class="btn-row">
           <button class="ghost" id="btnExport">기록 내보내기(JSON)</button>
-          <button class="ghost danger" id="btnClearAll">기록 전체 삭제</button>
+          <button class="ghost danger" id="btnClearAll">스윙 기록 삭제</button>
+        </div>
+        <div class="btn-row">
+          <button class="ghost danger" id="btnClearDays">운동 체크 기록 삭제</button>
         </div>
       </div>
 
@@ -217,7 +326,7 @@
         <h2 class="h2">설치 &amp; 정보</h2>
         <button class="ghost wide" id="btnInstall">홈 화면에 앱으로 설치</button>
         <p class="tiny">iPhone은 Safari 공유 → <b>홈 화면에 추가</b>, Android는 Chrome 메뉴 → <b>앱 설치</b>.</p>
-        <p class="tiny">영상과 기록은 기기 밖으로 전송되지 않습니다. AI 분석은 기기 안에서 실행됩니다(첫 실행 시 모델 내려받기 약 5.6MB).</p>
+        <p class="tiny">영상과 기록은 기기 밖으로 전송되지 않습니다. AI 분석은 기기 안에서 실행됩니다(첫 실행 시 모델 약 5.6MB).</p>
         <p class="tiny dim">2D 영상 기반 추정이라 깊이 방향 회전은 참고값입니다. 재미와 연습용으로 활용하세요.</p>
       </div>
     </section>
@@ -225,16 +334,54 @@
   </main>
 
   <nav class="tabbar" id="tabbar">
-    <button data-tab="home" class="on"><span>🏌️</span>분석</button>
-    <button data-tab="records"><span>📋</span>기록</button>
-    <button data-tab="guide"><span>💡</span>촬영 팁</button>
+    <button data-tab="today" class="on"><span>☀️</span>오늘</button>
+    <button data-tab="records"><span>📅</span>기록</button>
+    <button data-tab="routine"><span>✏️</span>루틴</button>
   </nav>
+</div>
+
+<!-- 항목 편집 시트 -->
+<div class="sheet-back hidden" id="sheetBack">
+  <div class="sheet">
+    <div class="sheet-head"><b id="sheetTitle">항목 추가</b><button class="icon-btn" id="sheetClose">✕</button></div>
+    <label class="fld"><span>이름</span><input id="itemName" placeholder="예: 종아리 스트레칭" maxlength="30"></label>
+    <label class="fld"><span>방식</span>
+      <select id="itemKind">
+        <option value="reps">횟수</option>
+        <option value="time">시간</option>
+        <option value="check">체크만</option>
+      </select>
+    </label>
+    <div class="fld-row">
+      <label class="fld"><span id="targetLabel">횟수</span><input id="itemTarget" type="number" min="1" max="9999" inputmode="numeric"></label>
+      <label class="fld"><span>세트</span><input id="itemSets" type="number" min="1" max="20" inputmode="numeric"></label>
+    </div>
+    <label class="fld"><span>메모 (선택)</span><input id="itemNote" placeholder="예: 통증 없는 범위" maxlength="40"></label>
+    <button class="primary" id="sheetSave">저장</button>
+    <button class="ghost wide danger hidden" id="sheetDelete">이 항목 삭제</button>
+  </div>
+</div>
+
+<!-- 타이머 -->
+<div class="sheet-back hidden" id="timerBack">
+  <div class="timer-card">
+    <b id="timerName">스트레칭</b>
+    <div class="timer-ring">
+      <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="54" class="ring-bg"></circle><circle cx="60" cy="60" r="54" class="ring-fg" id="timerRing"></circle></svg>
+      <div class="timer-left"><b id="timerLeft">30</b><small id="timerSet">1 / 2세트</small></div>
+    </div>
+    <p class="tiny" id="timerHint">천천히 호흡하며 버티세요.</p>
+    <div class="timer-btns">
+      <button class="ghost" id="timerStop">그만</button>
+      <button class="primary" id="timerDone">완료</button>
+    </div>
+  </div>
 </div>
 
 <input type="file" id="file" accept="video/*" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busyText">분석 중…</span></div>
 
-<script type="module" src="./app.js?v=7"></script>
+<script type="module" src="./app.js?v=8"></script>
 </body>
 </html>

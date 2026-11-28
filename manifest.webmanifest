@@ -1,7 +1,7 @@
 {
-  "name": "골프 스윙 체크 — AI 자세 분석",
-  "short_name": "스윙체크",
-  "description": "스윙 영상을 올리면 AI가 관절·척추선·머리 위치를 표시하고, 어드레스 대비 임팩트 자세를 수치로 비교해 교정 포인트와 연습 드릴을 알려 줍니다.",
+  "name": "하루 운동 루틴 — 스트레칭·기본운동·골프연습",
+  "short_name": "하루루틴",
+  "description": "아침 스트레칭·기본운동·골프연습을 하루 루틴으로 체크하고, AI 스윙 자세 분석까지 한 앱에서. 기록은 기기에만 저장됩니다.",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./",
@@ -11,7 +11,7 @@
   "orientation": "portrait",
   "background_color": "#07130f",
   "theme_color": "#07130f",
-  "categories": ["sports", "health", "fitness"],
+  "categories": ["health", "fitness", "sports"],
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

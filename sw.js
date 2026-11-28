@@ -1,13 +1,14 @@
-/* 골프 스윙 체크 — 오프라인 지원 서비스워커
+/* 하루 운동 루틴 — 오프라인 지원 서비스워커
  * 코드(html/js/css/json)는 네트워크 우선, 이미지·모델은 캐시 우선.
  * 앱을 고치면 CACHE 버전을 올리면 예전 캐시가 정리됩니다. */
-const CACHE = 'gsc-v7';
+const CACHE = 'hr-v8';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=7',
-  './app.js?v=7',
-  './analysis.js?v=7',
+  './styles.css?v=8',
+  './app.js?v=8',
+  './swing.js?v=8',
+  './analysis.js?v=8',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/icon-192.png',
