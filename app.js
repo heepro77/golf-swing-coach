@@ -2,7 +2,7 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=8';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=9';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -35,14 +35,14 @@ const DEFAULT_ROUTINE = {
     { id: 'b3', name: '런지 (제자리)', kind: 'reps', target: 8, sets: 2, note: '한 발씩' },
     { id: 'b4', name: '플랭크', kind: 'time', target: 30, sets: 3, note: '허리 꺾이지 않게' },
     { id: 'b5', name: '데드버그', kind: 'reps', target: 10, sets: 2, note: '허리 바닥에 붙이고' },
-    { id: 'b6', name: '빠르게 걷기', kind: 'time', target: 1200, sets: 1, note: '20분' }
+    { id: 'b6', name: '빠르게 걷기', kind: 'time', target: 1200, sets: 1, note: '공원 한 바퀴' }
   ],
   golf: [
     { id: 'g1', name: '어드레스 셋업', kind: 'reps', target: 10, sets: 1, note: '거울 보며' },
     { id: 'g2', name: '하프 스윙', kind: 'reps', target: 20, sets: 1, note: '축 유지' },
     { id: 'g3', name: '풀 스윙', kind: 'reps', target: 30, sets: 1, note: '템포 일정하게' },
     { id: 'g4', name: '빈 스윙 (천천히)', kind: 'reps', target: 15, sets: 1, note: '근육 기억' },
-    { id: 'g5', name: '퍼팅 연습', kind: 'time', target: 600, sets: 1, note: '10분' },
+    { id: 'g5', name: '퍼팅 연습', kind: 'time', target: 600, sets: 1, note: '3m 거리 위주' },
     { id: 'g6', name: 'AI 스윙 자세 체크', kind: 'check', target: 1, sets: 1, note: '영상 1개 분석' }
   ]
 };
@@ -322,7 +322,8 @@ function renderCalendar() {
     const c = rec?.complete || {};
     const all = isFullDay(key);
     if (all) monthDone++;
-    const dots = PARTS.map(p => `<i class="dot ${p.key[0]} ${c[p.key] ? 'on' : ''}"></i>`).join('');
+    const hasAny = rec && PARTS.some(p => rec.done?.[p.key] && Object.keys(rec.done[p.key]).length);
+    const dots = hasAny ? PARTS.map(p => `<i class="dot ${p.key[0]} ${c[p.key] ? 'on' : ''}"></i>`).join('') : '';
     html += `<button class="cal-cell ${key === today ? 'today' : ''} ${all ? 'all' : ''} ${rec ? 'has' : ''}" data-day="${key}">
       <span class="dnum">${d}</span>
       <span class="dots">${dots}</span>
@@ -566,7 +567,23 @@ $('#btnInstall').onclick = () => {
 /* ------------------------------------------------------------------ */
 /* 시작                                                                */
 /* ------------------------------------------------------------------ */
-initSwing({ show, onSwingSaved: () => { if (state.view === 'records') renderSwingRecords(); } });
+initSwing({
+  show,
+  onSwingSaved: () => {
+    // 골프연습의 'AI 스윙 자세 체크' 항목을 자동으로 체크
+    const item = (state.routine.golf || []).find(i => i.kind === 'check' && i.name.includes('스윙'));
+    if (item) {
+      const key = todayKey();
+      const day = dayOf(key);
+      if (!day.done.golf[item.id]) {
+        day.done.golf[item.id] = true;
+        syncCompleteFlags(key);
+      }
+    }
+    renderToday();
+    if (state.view === 'records') renderSwingRecords();
+  }
+});
 renderToday();
 renderCalendar();
 renderEditor();

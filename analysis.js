@@ -202,8 +202,8 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
       { label: '척추 기울기', from: `${n1(Math.abs(A.spine))}°`, to: `${n1(Math.abs(impact.spine))}°`, delta: `${f1(m.leanDelta)}°`, level: level(Math.abs(m.leanDelta), TH.lean), hint: m.leanDelta < 0 ? '더 일어섬' : '더 숙여짐' },
       { label: '머리 높이', from: '기준', to: `${f1(m.headUp)}%`, delta: `${f1(m.headUp)}%`, level: level(Math.abs(m.headUp), TH.headUp), hint: m.headUp > 0 ? '들림' : '내려감' },
       { label: '머리 좌우', from: '기준', to: `${f1(m.headSide)}%`, delta: `${f1(m.headSide)}%`, level: level(Math.abs(m.headSide), TH.headSide), hint: m.headSide > 0 ? '오른쪽' : '왼쪽' },
-      { label: '어깨 기울기', from: `${n1(A.shoulder)}°`, to: `${n1(impact.shoulder)}°`, delta: `${f1(m.shoulderDelta)}°`, level: Math.abs(m.shoulderDelta) > 60 ? 'warn' : level(Math.abs(m.shoulderDelta), TH.shoulder), hint: Math.abs(m.shoulderDelta) > 60 ? '회전으로 판단 어려움' : '' },
-      { label: '골반 기울기', from: `${n1(A.pelvis)}°`, to: `${n1(impact.pelvis)}°`, delta: `${f1(m.pelvisDelta)}°`, level: Math.abs(m.pelvisDelta) > 60 ? 'warn' : level(Math.abs(m.pelvisDelta), TH.pelvis), hint: Math.abs(m.pelvisDelta) > 60 ? '회전으로 판단 어려움' : '' },
+      { label: '어깨 기울기', from: `${n1(A.shoulder)}°`, to: `${n1(impact.shoulder)}°`, delta: Math.abs(m.shoulderDelta) > 60 ? '—' : `${f1(m.shoulderDelta)}°`, level: Math.abs(m.shoulderDelta) > 60 ? 'warn' : level(Math.abs(m.shoulderDelta), TH.shoulder), hint: Math.abs(m.shoulderDelta) > 60 ? '회전으로 판단 어려움' : '' },
+      { label: '골반 기울기', from: `${n1(A.pelvis)}°`, to: `${n1(impact.pelvis)}°`, delta: Math.abs(m.pelvisDelta) > 60 ? '—' : `${f1(m.pelvisDelta)}°`, level: Math.abs(m.pelvisDelta) > 60 ? 'warn' : level(Math.abs(m.pelvisDelta), TH.pelvis), hint: Math.abs(m.pelvisDelta) > 60 ? '회전으로 판단 어려움' : '' },
       { label: '무릎 각도(좌/우)', from: `${n1(A.kneeL)}°/${n1(A.kneeR)}°`, to: `${n1(impact.kneeL)}°/${n1(impact.kneeR)}°`, delta: `${f1(m.kneeLDelta)}°/${f1(m.kneeRDelta)}°`, level: level(Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta)), TH.knee), hint: (m.kneeLDelta + m.kneeRDelta) > 0 ? '펴짐' : '유지' }
     );
 

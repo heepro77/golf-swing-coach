@@ -863,7 +863,7 @@ function renderRecent() {
   const el = $('#recentList');
   if (!el) return;
   if (!recs.length) {
-    el.innerHTML = '<div class="empty">아직 기록이 없습니다.<br>첫 스윙을 올려 보세요.</div>';
+    el.innerHTML = '<div class="empty">아직 기록이 없습니다.</div>';
     return;
   }
   el.innerHTML = recs.slice(0, 3).map(r => `
@@ -888,7 +888,7 @@ function renderRecords() {
   $('#compareBar').classList.toggle('hidden', !state.compareMode);
   $('#btnCompareMode').textContent = state.compareMode ? '⇄ 비교 중' : '⇄ 비교';
   if (!recs.length) {
-    el.innerHTML = '<div class="empty">저장된 스윙이 없습니다.<br>홈에서 영상을 올리고 4구간을 캡처한 뒤 저장하세요.</div>';
+    el.innerHTML = '<div class="empty">저장된 스윙이 없습니다.<br>오늘 탭의 골프연습 → AI 스윙 자세 체크에서<br>영상을 분석하고 저장해 보세요.</div>';
     return;
   }
   el.innerHTML = recs.map(r => {
