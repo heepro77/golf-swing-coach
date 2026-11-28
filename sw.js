@@ -1,10 +1,10 @@
 /* 골프 스윙 체크 — 앱 셸 캐시. 앱을 고치면 CACHE 버전과 index.html의 ?v= 를 함께 올립니다. */
-const CACHE = 'gsc-v3';
+const CACHE = 'gsc-v4';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=2',
-  './app.js?v=2',
+  './styles.css?v=4',
+  './app.js?v=4',
   './analysis.js',
   './manifest.webmanifest',
   './icons/favicon.svg',

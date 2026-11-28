@@ -167,9 +167,20 @@ function drawFrameToWork(maxW = 640) {
   return true;
 }
 
+/** 탐색(seek)이 끝날 때까지 대기 — 끝나기 전 프레임을 분석하면 캡처가 다른 자세를 잡는다 */
+function waitSeeked() {
+  return new Promise(resolve => {
+    if (!video.seeking) return resolve();
+    const done = () => { video.removeEventListener('seeked', done); resolve(); };
+    video.addEventListener('seeked', done);
+    setTimeout(done, 900);
+  });
+}
+
 /** 현재 재생 위치에서 자세 추정 */
 async function detectCurrent(maxW = 640) {
   if (!poseReady) return null;
+  await waitSeeked();
   if (!drawFrameToWork(maxW)) return null;
   const t0 = performance.now();
   let res;
@@ -299,6 +310,7 @@ async function stepFrame(dir) {
 /* 현재 프레임 분석 → 오버레이 갱신 */
 async function refreshFrameAnalysis() {
   if (!poseReady) { renderOverlay(); return; }
+  await waitSeeked();
   const t = video.currentTime;
   const lm = await detectCurrent(640);
   if (Math.abs(video.currentTime - t) > 0.05) return; // 그 사이 이동했으면 버림
@@ -362,6 +374,8 @@ function loop() {
   rafId = requestAnimationFrame(loop);
 }
 video.addEventListener('ended', () => { stopPlayback(); refreshFrameAnalysis(); });
+video.addEventListener('seeking', () => { state.lmStale = true; });
+video.addEventListener('seeked', () => { state.lmStale = false; });
 
 /* ------------------------------------------------------------------ */
 /* 캔버스 / 오버레이                                                   */
@@ -646,8 +660,9 @@ async function capturePhase(key) {
   busy(true, `${PHASES.find(p => p.key === key).name} 자세 분석 중…`);
   stopPlayback();
   try {
+    await waitSeeked();
     const t = video.currentTime;
-    let lm = (state.lm && Math.abs(state.lmTime - t) < 0.02) ? state.lm : await detectCurrent(720);
+    let lm = (state.lm && Math.abs(state.lmTime - t) < 0.02 && !state.lmStale) ? state.lm : await detectCurrent(720);
     if (!lm) {
       toast('이 프레임에서 몸을 찾지 못했습니다. 한 프레임 앞/뒤로 옮겨 보세요.', 3000);
       return;
@@ -722,6 +737,7 @@ async function autoPhases() {
 
     for (const [key, sm] of [['address', address], ['top', top], ['impact', impact], ['finish', finish]]) {
       await seekTo(sm.t);
+      await waitSeeked();
       state.phases[key] = { t: sm.t, thumb: makeThumb(sm.t), lm: roundLm(sm.lm), summary: sm.s };
     }
     state.traces = { wrist: [], head: [] };
