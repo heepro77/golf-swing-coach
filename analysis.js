@@ -16,6 +16,11 @@ export const IDX = {
 };
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+/** 각도 차이를 -180~180°로 정규화 (170° → 38° 같은 점프 방지) */
+export function normalizeDeg(d) {
+  let x = ((d + 180) % 360 + 360) % 360 - 180;
+  return x;
+}
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
@@ -69,12 +74,12 @@ export function summarize(lm) {
 export function compare(A, C) {
   if (!A || !C) return null;
   return {
-    leanDelta: Math.abs(C.spine) - Math.abs(A.spine),      // - = 상체가 더 일어섬(얼리 익스텐션 방향)
-    spineDelta: C.spine - A.spine,
+    leanDelta: normalizeDeg(Math.abs(C.spine) - Math.abs(A.spine)), // - = 상체가 더 일어섬(얼리 익스텐션 방향)
+    spineDelta: normalizeDeg(C.spine - A.spine),
     headUp: (A.head.y - C.head.y) / A.torso * 100,          // + = 머리가 위로 들림
     headSide: (C.head.x - A.head.x) / A.torso * 100,        // + = 화면 오른쪽으로 이동
-    shoulderDelta: C.shoulder - A.shoulder,
-    pelvisDelta: C.pelvis - A.pelvis,
+    shoulderDelta: normalizeDeg(C.shoulder - A.shoulder),
+    pelvisDelta: normalizeDeg(C.pelvis - A.pelvis),
     kneeLDelta: C.kneeL - A.kneeL,                          // + = 무릎이 펴짐
     kneeRDelta: C.kneeR - A.kneeR,
     hipShift: (C.hip.x - A.hip.x) / A.torso * 100,
@@ -220,9 +225,13 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
     } else if (hl === 'warn') {
       add(out.fix, `임팩트에서 머리가 몸통 길이의 ${n1(Math.abs(m.headUp))}%만큼 ${m.headUp > 0 ? '올라갑니다' : '내려갑니다'}. 백스윙 톱에서 임팩트로 오며 머리가 미세하게 움직이는 정도는 괜찮지만, 조금 더 붙잡아 두면 미스가 줄어듭니다.`);
       penalty += 6;
-    } else {
-      add(out.fix, `임팩트에서 머리가 ${n1(Math.abs(m.headUp))}% ${m.headUp > 0 ? '위로 들립니다' : '아래로 꺼집니다'}(몸통 길이 대비). 머리가 들리면 어깨가 열리며 페이스가 열리거나 뒤땅이 나기 쉽습니다.`);
+    } else if (m.headUp > 0) {
+      add(out.fix, `임팩트에서 머리가 몸통 길이의 ${n1(Math.abs(m.headUp))}%만큼 위로 들립니다. 머리가 들리면 어깨가 열려 페이스가 열리거나 뒤땅·탑볼이 나기 쉽습니다.`);
       penalty += 12;
+      out.drills.push(DRILLS.head);
+    } else {
+      add(out.fix, `임팩트에서 머리가 몸통 길이의 ${n1(Math.abs(m.headUp))}%만큼 아래로 내려갑니다. 볼을 보려고 고개를 숙이거나 상체가 무너진 형태입니다.`);
+      penalty += 10;
       out.drills.push(DRILLS.head);
     }
 
@@ -272,15 +281,35 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
   if (finish) {
     const f = compare(A, finish);
     out.rows.push(
-      { label: '피니시 어깨 폭 비율', from: '100%', to: `${Math.round(f.shWidthRatio * 100)}%`, delta: `${Math.round((f.shWidthRatio - 1) * 100)}%`, level: f.shWidthRatio < 0.85 ? 'ok' : 'warn', hint: f.shWidthRatio < 0.85 ? '타깃 쪽으로 회전' : '회전 부족' },
+      { label: '피니시 어깨 폭 비율', from: '100%', to: `${Math.round(f.shWidthRatio * 100)}%`, delta: `${Math.round((f.shWidthRatio - 1) * 100)}%`, level: f.shWidthRatio < 0.2 ? 'warn' : f.shWidthRatio < 0.85 ? 'ok' : 'warn', hint: f.shWidthRatio < 0.2 ? '읽기 어려움' : f.shWidthRatio < 0.85 ? '타깃 쪽으로 회전' : '회전 부족' },
       { label: '피니시 머리 위치', from: '기준', to: `${f1(f.headOverAnkle)}%`, delta: `${f1(f.headOverAnkle)}%`, level: Math.abs(f.headOverAnkle) < 25 ? 'ok' : 'warn' }
     );
-    if (f.shWidthRatio >= 0.85) {
+    if (f.shWidthRatio < 0.2) {
+      add(out.fix, '피니시에서 어깨 폭이 거의 0에 가깝게 읽혀 회전량을 판단하기 어렵습니다. 이 프레임이 스윙 동작이 아닐 수 있으니 피니시를 다시 캡처해 보세요.');
+    } else if (f.shWidthRatio >= 0.85) {
       add(out.fix, `피니시에서 어깨가 타깃을 향해 충분히 돌지 않았습니다(어깨 폭 ${Math.round(f.shWidthRatio * 100)}%). 피니시까지 몸을 다 돌리면 방향성이 좋아집니다.`);
       out.drills.push(DRILLS.turn, DRILLS.balance);
       penalty += 6;
     } else {
       add(out.good, `피니시에서 어깨가 타깃 쪽으로 잘 돌아갔습니다(어깨 폭 ${Math.round(f.shWidthRatio * 100)}%). 스윙이 끝까지 진행된 형태입니다.`);
+    }
+  }
+
+  /* ---- 신뢰도 가드: 구간이 스윙 자세가 아니면 단정하지 않음 ---- */
+  if (impact) {
+    const m = out.impact;
+    const absurd =
+      Math.abs(m.headUp) > 30 || Math.abs(m.headSide) > 30 ||
+      Math.abs(m.leanDelta) > 25 || Math.abs(m.shoulderDelta) > 60 ||
+      Math.abs(m.pelvisDelta) > 60;
+    if (absurd) {
+      out.unreliable = true;
+      out.good = [];
+      out.fix = [];
+      out.drills = [];
+      out.score = null;
+      out.verdict = '이 구간에서 몸을 스윙 자세로 읽지 못했습니다. 어드레스와 임팩트를 스윙 동작 프레임으로 다시 캡처해 주세요.';
+      out.notes.unshift('수치가 비현실적으로 크게 나와(예: 머리 30% 이상 이동) 진단 문구를 표시하지 않았습니다. 구간을 다시 잡으면 정상 분석됩니다.');
     }
   }
 
@@ -297,12 +326,14 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
   out.good = [...new Set(out.good)];
   out.fix = [...new Set(out.fix)];
 
-  out.score = clamp(Math.round(100 - penalty), 35, 98);
-  out.verdict =
-    out.score >= 88 ? '매우 안정적입니다. 이 감각을 유지하세요.' :
-    out.score >= 75 ? '전체적으로 좋습니다. 아래 교정 포인트 1~2개만 다듬으면 됩니다.' :
-    out.score >= 60 ? '기본 축은 잡혀 있습니다. 교정 포인트를 하나씩 연습해 보세요.' :
-    '몸통 축이 흔들리는 편입니다. 어드레스 자세와 하체 고정부터 연습해 보세요.';
+  out.score = out.unreliable ? null : clamp(Math.round(100 - penalty), 35, 98);
+  if (!out.unreliable) {
+    out.verdict =
+      out.score >= 88 ? '매우 안정적입니다. 이 감각을 유지하세요.' :
+      out.score >= 75 ? '전체적으로 좋습니다. 아래 교정 포인트 1~2개만 다듬으면 됩니다.' :
+      out.score >= 60 ? '기본 축은 잡혀 있습니다. 교정 포인트를 하나씩 연습해 보세요.' :
+      '몸통 축이 흔들리는 편입니다. 어드레스 자세와 하체 고정부터 연습해 보세요.';
+  }
   return out;
 }
 

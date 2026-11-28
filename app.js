@@ -689,44 +689,51 @@ async function autoPhases() {
   stopPlayback();
   busy(true, '스윙 구간을 자동으로 찾는 중…');
   const wasPos = video.currentTime;
-  const t0 = Math.min(0.15, state.duration * 0.04);
-  const t1 = state.duration * 0.97;
-  const N = 15;
+  const dur = state.duration;
+  const t0 = Math.min(0.12, dur * 0.04);
+  const t1 = dur * 0.98;
+  const N = 12;
   const samples = [];
   try {
     for (let i = 0; i < N; i++) {
       const t = t0 + (t1 - t0) * i / (N - 1);
+      $('#busyText').textContent = `스윙 구간 자동 추정 ${i + 1} / ${N}`;
       await seekTo(t);
       const lm = await detectCurrent(480);
-      const s = lm ? summarize(lm) : null;
-      if (s && s.confidence > 0.35) samples.push({ t, lm, s, wy: (lm[15].y + lm[16].y) / 2 });
-      if (i % 4 === 0) await nextFrame();
+      const sm = lm ? summarize(lm) : null;
+      if (sm && sm.confidence > 0.35) samples.push({ t, lm, s: sm, wy: (lm[15].y + lm[16].y) / 2 });
     }
     if (samples.length < 5) {
       toast('몸을 충분히 찾지 못했습니다. 전신이 나오게 다시 찍어 주세요.', 3200);
       return;
     }
+    // 어드레스: 첫 샘플(스윙 전 정지 구간)이 가장 안정적
     const address = samples[0];
-    const upTo = samples.filter(s => s.t <= samples[0].t + (state.duration * 0.72));
+    // 톱: 클립 앞 55% 안에서 손이 가장 높은(화면 y 최소) 프레임
+    const upTo = samples.filter(s => s.t > address.t && s.t <= dur * 0.55);
+    if (!upTo.length) { toast('스윙 구간을 찾지 못했습니다. 직접 캡처해 주세요.', 2800); return; }
     const top = upTo.reduce((a, b) => (b.wy < a.wy ? b : a), upTo[0]);
-    const after = samples.filter(s => s.t > top.t);
-    const impact = (after.length ? after : samples).reduce((a, b) => (b.wy > a.wy ? b : a), (after[0] || top));
-    const tail = samples.filter(s => s.t > impact.t);
-    const finish = tail.length ? tail.reduce((a, b) => (b.wy < a.wy ? b : a), tail[0]) : samples[samples.length - 1];
+    // 임팩트: 톱 이후 1.2초 안에서 손이 가장 낮은 프레임
+    const impactWin = samples.filter(s => s.t > top.t && s.t <= Math.min(top.t + 1.2, dur * 0.88));
+    const impact = impactWin.length ? impactWin.reduce((a, b) => (b.wy > a.wy ? b : a), impactWin[0]) : samples[samples.indexOf(top) + 1] || top;
+    // 피니시: 임팩트 이후 2.2초 안에서 손이 다시 높아진 프레임
+    const finWin = samples.filter(s => s.t > impact.t + 0.07 && s.t <= Math.min(impact.t + 2.2, dur * 0.99));
+    const finish = finWin.length ? finWin.reduce((a, b) => (b.wy < a.wy ? b : a), finWin[finWin.length - 1]) : samples[samples.length - 1];
 
     for (const [key, sm] of [['address', address], ['top', top], ['impact', impact], ['finish', finish]]) {
       await seekTo(sm.t);
       state.phases[key] = { t: sm.t, thumb: makeThumb(sm.t), lm: roundLm(sm.lm), summary: sm.s };
     }
     state.traces = { wrist: [], head: [] };
-    state.strokes = [];
-    renderStrokes();
     renderPhases();
     renderAnalysis();
     await seekTo(impact.t);
     state.lm = impact.lm;
     renderOverlay();
-    toast('4구간을 자동으로 잡았습니다. 틀린 곳은 다시 캡처하세요.', 3000);
+    const a = currentAnalysis();
+    toast(a.unreliable
+      ? '자동 추정 결과가 스윙 구간과 맞지 않습니다. 구간을 직접 잡아 주세요.'
+      : '4구간을 자동으로 잡았습니다. 틀린 곳은 다시 캡처하세요.', 3200);
   } catch (e) {
     console.error(e);
     toast('자동 추정에 실패했습니다. 직접 캡처해 주세요.');

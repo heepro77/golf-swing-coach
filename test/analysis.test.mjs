@@ -129,3 +129,31 @@ test('trajectoryStats: 손목 경로 폭/높이 계산', () => {
   assert.ok(s.height > 0 && s.width > 0);
   assert.equal(trajectoryStats([], A), null);
 });
+
+test('normalizeDeg: 170° 차이는 -190이 아니라 170으로 유지, 350°는 -10', async () => {
+  const { normalizeDeg } = await import('../analysis.js');
+  assert.equal(normalizeDeg(170), 170);
+  assert.equal(normalizeDeg(-170), -170);
+  assert.equal(normalizeDeg(350), -10);
+  assert.equal(normalizeDeg(-350), 10);
+  assert.equal(normalizeDeg(190), -170);
+});
+
+test('compare: 어깨 각도가 170°→38°로 넘어가도 델타는 -132°(점프 없음)', () => {
+  const A = summarize(pose({ 11: { x: 0.56, y: 0.6 }, 12: { x: 0.44, y: 0.24 } })); // 왼어깨 오른쪽 아래
+  const C = summarize(pose({ 11: { x: 0.56, y: 0.3 }, 12: { x: 0.44, y: 0.4 } }));
+  const m = compare(A, C);
+  assert.ok(Math.abs(m.shoulderDelta) <= 180, `delta=${m.shoulderDelta}`);
+});
+
+test('buildAnalysis: 비현실적 수치(머리 48% 이동)면 진단 대신 재촬영 안내', () => {
+  const A = summarize(pose());
+  const C = summarize(pose({ 0: p => ({ x: p.x, y: p.y + 0.095 }), 7: p => ({ x: p.x, y: p.y + 0.095 }), 8: p => ({ x: p.x, y: p.y + 0.095 }) }));
+  const a = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: C } }, view: '후면' });
+  assert.equal(a.unreliable, true);
+  assert.equal(a.score, null);
+  assert.equal(a.fix.length, 0);
+  assert.equal(a.drills.length, 0);
+  assert.match(a.verdict, /다시 캡처/);
+  assert.ok(a.notes.some(n => n.includes('비현실적')));
+});
