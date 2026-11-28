@@ -166,7 +166,7 @@ const baseSummary = (over = {}) => ({
 });
 
 test('buildAnalysis: 골반이 141° 회전해도 신뢰도 판정은 유지하고 행은 "판단 어려움"', () => {
-  const A = baseSummary();
+  const A = baseSummary({ pelvis: 150 });
   const C = baseSummary({ pelvis: 9, head: { x: 0.5, y: 0.3 } });
   const out = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: C } }, view: '후면' });
   assert.notEqual(out.unreliable, true);
