@@ -1,0 +1,322 @@
+/**
+ * analysis.js — 골프 스윙 자세 수치 계산 + 한국어 피드백 생성
+ *
+ * 입력: MediaPipe Pose Landmarker의 landmark 배열 (33개, x/y 0~1 정규화)
+ * 출력: summarize() → 요약 좌표/각도, buildAnalysis() → 수치 행 + 카드 문구
+ *
+ * 주의: 2D 영상 기반 추정입니다. 좌우(정면/후면) 평면의 움직임은 정확하지만
+ * 앞뒤(깊이) 방향 회전은 추정치이므로 문구도 "경향/추정"으로 표현합니다.
+ */
+
+export const IDX = {
+  nose: 0, lEar: 7, rEar: 8,
+  lShoulder: 11, rShoulder: 12, lElbow: 13, rElbow: 14, lWrist: 15, rWrist: 16,
+  lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnkle: 27, rAnkle: 28,
+  lHeel: 29, rHeel: 30, lToe: 31, rToe: 32
+};
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+/** 위쪽(어깨)이 화면 오른쪽으로 기운 정도(°). 양수 = 오른쪽으로 기움 */
+export function angFromVertical(hip, shoulder) {
+  return Math.atan2(shoulder.x - hip.x, -(shoulder.y - hip.y)) * 180 / Math.PI;
+}
+/** 두 점을 잇는 선의 수평 기준 각도(°). 양수 = 오른쪽이 아래로 */
+export function angFromHorizontal(a, b) {
+  return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+}
+/** b를 꼭짓점으로 하는 a-b-c 각도(°) */
+export function angleAt(a, b, c) {
+  const v1 = { x: a.x - b.x, y: a.y - b.y };
+  const v2 = { x: c.x - b.x, y: c.y - b.y };
+  const m = Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y);
+  if (!m) return 0;
+  return Math.acos(clamp((v1.x * v2.x + v1.y * v2.y) / m, -1, 1)) * 180 / Math.PI;
+}
+
+/** landmark 배열 → 자세 요약. 좌표는 영상 정규화 좌표(0~1) 그대로 */
+export function summarize(lm) {
+  if (!lm || lm.length < 33) return null;
+  const p = i => lm[i];
+  const sh = mid(p(IDX.lShoulder), p(IDX.rShoulder));
+  const hip = mid(p(IDX.lHip), p(IDX.rHip));
+  const torso = Math.max(dist(sh, hip), 1e-4);
+  const ears = mid(p(IDX.lEar), p(IDX.rEar));
+  const head = { x: (ears.x * 2 + p(IDX.nose).x) / 3, y: (ears.y * 2 + p(IDX.nose).y) / 3 };
+  const ankleMid = mid(p(IDX.lAnkle), p(IDX.rAnkle));
+  const vis = i => (typeof p(i).visibility === 'number' ? p(i).visibility : 1);
+  const confidence = Math.min(...[IDX.lShoulder, IDX.rShoulder, IDX.lHip, IDX.rHip, IDX.lKnee, IDX.rKnee].map(vis));
+  return {
+    head, sh, hip, torso, ankleMid,
+    spine: angFromVertical(hip, sh),
+    shoulder: angFromHorizontal(p(IDX.lShoulder), p(IDX.rShoulder)),
+    pelvis: angFromHorizontal(p(IDX.lHip), p(IDX.rHip)),
+    kneeL: angleAt(p(IDX.lHip), p(IDX.lKnee), p(IDX.lAnkle)),
+    kneeR: angleAt(p(IDX.rHip), p(IDX.rKnee), p(IDX.rAnkle)),
+    elbowL: angleAt(p(IDX.lShoulder), p(IDX.lElbow), p(IDX.lWrist)),
+    elbowR: angleAt(p(IDX.rShoulder), p(IDX.rElbow), p(IDX.rWrist)),
+    wrist: mid(p(IDX.lWrist), p(IDX.rWrist)),
+    shWidth: dist(p(IDX.lShoulder), p(IDX.rShoulder)),
+    hipWidth: dist(p(IDX.lHip), p(IDX.rHip)),
+    footY: Math.max(p(IDX.lToe).y, p(IDX.rToe).y),
+    confidence
+  };
+}
+
+/** 어드레스(A) 대비 현재(C) 변화량. 길이는 몸통 길이 대비 %로 정규화 */
+export function compare(A, C) {
+  if (!A || !C) return null;
+  return {
+    leanDelta: Math.abs(C.spine) - Math.abs(A.spine),      // - = 상체가 더 일어섬(얼리 익스텐션 방향)
+    spineDelta: C.spine - A.spine,
+    headUp: (A.head.y - C.head.y) / A.torso * 100,          // + = 머리가 위로 들림
+    headSide: (C.head.x - A.head.x) / A.torso * 100,        // + = 화면 오른쪽으로 이동
+    shoulderDelta: C.shoulder - A.shoulder,
+    pelvisDelta: C.pelvis - A.pelvis,
+    kneeLDelta: C.kneeL - A.kneeL,                          // + = 무릎이 펴짐
+    kneeRDelta: C.kneeR - A.kneeR,
+    hipShift: (C.hip.x - A.hip.x) / A.torso * 100,
+    handDx: (C.wrist.x - A.wrist.x) / A.torso * 100,
+    handDy: (A.wrist.y - C.wrist.y) / A.torso * 100,
+    shWidthRatio: C.shWidth / Math.max(A.shWidth, 1e-4),    // 1보다 작으면 어깨가 타깃 쪽으로 돌아간 것
+    headOverAnkle: (C.head.x - C.ankleMid.x) / C.torso * 100,
+    scale: C.torso / Math.max(A.torso, 1e-4),
+    headFromFootY: (C.footY - C.head.y) / C.torso * 100
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 문구                                                                */
+/* ------------------------------------------------------------------ */
+const TH = {
+  headUp: { ok: 6, warn: 12 },     // % of torso
+  headSide: { ok: 6, warn: 11 },
+  lean: { ok: 4, warn: 8 },        // °
+  knee: { ok: 8, warn: 15 },       // °
+  shoulder: { ok: 10, warn: 18 },
+  pelvis: { ok: 7, warn: 13 }
+};
+const f1 = v => (v >= 0 ? '+' : '') + v.toFixed(1);
+const n1 = v => v.toFixed(1);
+
+function level(abs, t) { return abs <= t.ok ? 'ok' : abs <= t.warn ? 'warn' : 'bad'; }
+
+const DRILLS = {
+  posture: {
+    title: '벽 힙 힌지 드릴',
+    desc: '벽에서 20cm 떨어져 서서 엉덩이를 벽 쪽으로 밀며 상체를 숙입니다(힙 힌지). 이 자세에서 하프 스윙 10회. 상체가 일어나면 엉덩이가 벽에서 떨어집니다.',
+    reps: '10회 × 3세트'
+  },
+  head: {
+    title: '정수리 벽 고정 하프 스윙',
+    desc: '정수리를 벽(또는 문틀)에 살짝 대고 어드레스. 백스윙 톱과 임팩트까지 정수리가 벽에서 떨어지지 않게 하프 스윙 10회.',
+    reps: '10회 × 3세트'
+  },
+  sway: {
+    title: '오른발 체중 유지 드릴',
+    desc: '오른발 등 위에 동전을 올려 두고 백스윙. 동전이 떨어지지 않을 만큼만 체중을 오른쪽 안쪽에 둡니다.',
+    reps: '10회 × 3세트'
+  },
+  knee: {
+    title: '무릎 각도 유지 하프 스윙',
+    desc: '의자 등받이에 엉덩이를 살짝 대고 어드레스 후, 임팩트까지 무릎 높이가 그대로인지 확인하며 하프 스윙. 발뒤꿈치가 들리면 무릎이 펴진 것입니다.',
+    reps: '10회 × 3세트'
+  },
+  overtop: {
+    title: '수건 겨드랑이 드릴',
+    desc: '오른쪽 겨드랑이에 수건을 끼우고 백스윙 → 다운스윙. 수건이 떨어지지 않게 안쪽에서 손이 내려오는 감각을 만듭니다.',
+    reps: '10회 × 3세트'
+  },
+  turn: {
+    title: '어깨 90° 턴 드릴',
+    desc: '클럽을 가슴에 가로로 안고 어깨만 90° 돌립니다. 오른 어깨가 오른발 뒤쪽까지 가는지 확인하고, 힙은 45°만 따라 돌게 합니다.',
+    reps: '15회 × 3세트'
+  },
+  balance: {
+    title: '피니시 5초 버티기',
+    desc: '풀 스윙 후 피니시 자세로 5초 버팁니다. 흔들리지 않으면 하체·코어가 일을 다 한 것입니다.',
+    reps: '5회'
+  },
+  tempo: {
+    title: '3-1 템포 드릴',
+    desc: '"하나-둘-셋" 세며 백스윙, "하나"에 다운스윙. 급한 다운스윙으로 자세가 무너지는 것을 막습니다.',
+    reps: '10회'
+  }
+};
+
+const CARE = {
+  base: {
+    title: '하체 안정성 체크',
+    text: '임팩트에서 무릎이 펴지며 상체가 들리면 하체가 버티지 못한 것입니다. 발바닥(특히 뒤꿈치)이 들리지 않게, 체중은 발 중앙에 두고 스윙하세요.'
+  },
+  achilles: {
+    title: '발목·아킬레스 부담 줄이기',
+    text: '뒤꿈치를 크게 들거나 오른발을 까치발로 밀어 차는 동작은 발목 힘줄에 부담이 큽니다. 뒤꿈치를 바닥에 붙인 채 힙 회전으로 파워를 만드는 연습을 권합니다. 통증이 있으면 스윙을 멈추고 쉬세요.'
+  }
+};
+
+/**
+ * phases: { address, top, impact, finish } 각각 { summary }
+ * view: '후면' | '정면'
+ * care: 하체 보호 모드 on/off
+ */
+export function buildAnalysis({ phases = {}, view = '후면', care = false } = {}) {
+  const A = phases.address && phases.address.summary;
+  const out = {
+    ready: false, score: null, verdict: '', rows: [], good: [], fix: [],
+    drills: [], care: [], notes: [], impact: null
+  };
+  if (care) out.care.push(CARE.base, CARE.achilles);
+  else out.care.push(CARE.base);
+
+  if (!A) {
+    out.verdict = '어드레스 구간을 먼저 지정하면 수치 비교가 시작됩니다.';
+    return out;
+  }
+  const impact = phases.impact && phases.impact.summary;
+  const top = phases.top && phases.top.summary;
+  const finish = phases.finish && phases.finish.summary;
+
+  if (!impact && !top && !finish) {
+    out.verdict = '어드레스 기준이 잡혔습니다. 백스윙 톱·임팩트도 지정해 보세요.';
+    out.good.push(`어드레스 척추 기울기 ${n1(Math.abs(A.spine))}°, 어깨 기울기 ${n1(A.shoulder)}° 를 기준으로 잡았습니다.`);
+    return out;
+  }
+  out.ready = true;
+
+  let penalty = 0;
+  const add = (arr, v) => arr.push(v);
+
+  /* ---- 임팩트: 얼리 익스텐션 / 머리 고정 / 하체 ---- */
+  if (impact) {
+    const m = compare(A, impact);
+    out.impact = m;
+    out.rows.push(
+      { label: '척추 기울기', from: `${n1(Math.abs(A.spine))}°`, to: `${n1(Math.abs(impact.spine))}°`, delta: `${f1(m.leanDelta)}°`, level: level(Math.abs(m.leanDelta), TH.lean), hint: m.leanDelta < 0 ? '더 일어섬' : '더 숙여짐' },
+      { label: '머리 높이', from: '기준', to: `${f1(m.headUp)}%`, delta: `${f1(m.headUp)}%`, level: level(Math.abs(m.headUp), TH.headUp), hint: m.headUp > 0 ? '들림' : '내려감' },
+      { label: '머리 좌우', from: '기준', to: `${f1(m.headSide)}%`, delta: `${f1(m.headSide)}%`, level: level(Math.abs(m.headSide), TH.headSide), hint: m.headSide > 0 ? '오른쪽' : '왼쪽' },
+      { label: '어깨 기울기', from: `${n1(A.shoulder)}°`, to: `${n1(impact.shoulder)}°`, delta: `${f1(m.shoulderDelta)}°`, level: level(Math.abs(m.shoulderDelta), TH.shoulder) },
+      { label: '골반 기울기', from: `${n1(A.pelvis)}°`, to: `${n1(impact.pelvis)}°`, delta: `${f1(m.pelvisDelta)}°`, level: level(Math.abs(m.pelvisDelta), TH.pelvis) },
+      { label: '무릎 각도(좌/우)', from: `${n1(A.kneeL)}°/${n1(A.kneeR)}°`, to: `${n1(impact.kneeL)}°/${n1(impact.kneeR)}°`, delta: `${f1(m.kneeLDelta)}°/${f1(m.kneeRDelta)}°`, level: level(Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta)), TH.knee), hint: (m.kneeLDelta + m.kneeRDelta) > 0 ? '펴짐' : '유지' }
+    );
+
+    // 척추각 유지 (얼리 익스텐션)
+    const lv = level(Math.abs(m.leanDelta), TH.lean);
+    if (lv === 'ok') {
+      add(out.good, `어드레스에서 잡은 척추 기울기를 임팩트까지 ${n1(Math.abs(m.leanDelta))}° 차이로 유지했습니다. 상체가 일어나지 않고 공을 눌러 치는 형태입니다.`);
+    } else if (lv === 'warn') {
+      add(out.fix, `임팩트에서 상체가 ${n1(Math.abs(m.leanDelta))}° 일어납니다(척추 기울기 ${n1(Math.abs(A.spine))}° → ${n1(Math.abs(impact.spine))}°). 조금씩 허리가 펴지는 '얼리 익스텐션' 초기 신호입니다.`);
+    } else {
+      add(out.fix, `임팩트에서 척추 기울기가 ${n1(Math.abs(m.leanDelta))}° 풀리며 상체가 크게 일어납니다. 엉덩이가 공 쪽으로 나오면서 허리가 펴지는 전형적인 얼리 익스텐션(배치기) 형태입니다.`);
+    }
+    if (lv !== 'ok') { out.drills.push(DRILLS.posture, DRILLS.knee); penalty += lv === 'warn' ? 8 : 16; }
+
+    // 머리 높이
+    const hl = level(Math.abs(m.headUp), TH.headUp);
+    if (hl === 'ok') {
+      add(out.good, `머리 높이 변화가 ${n1(Math.abs(m.headUp))}%로 거의 없습니다. 스윙 축이 안정적입니다.`);
+    } else if (hl === 'warn') {
+      add(out.fix, `임팩트에서 머리가 몸통 길이의 ${n1(Math.abs(m.headUp))}%만큼 ${m.headUp > 0 ? '올라갑니다' : '내려갑니다'}. 백스윙 톱에서 임팩트로 오며 머리가 미세하게 움직이는 정도는 괜찮지만, 조금 더 붙잡아 두면 미스가 줄어듭니다.`);
+      penalty += 6;
+    } else {
+      add(out.fix, `임팩트에서 머리가 ${n1(Math.abs(m.headUp))}% ${m.headUp > 0 ? '위로 들립니다' : '아래로 꺼집니다'}(몸통 길이 대비). 머리가 들리면 어깨가 열리며 페이스가 열리거나 뒤땅이 나기 쉽습니다.`);
+      penalty += 12;
+      out.drills.push(DRILLS.head);
+    }
+
+    // 머리 좌우(스웨이)
+    const sl = level(Math.abs(m.headSide), TH.headSide);
+    if (sl !== 'ok') {
+      add(out.fix, `머리가 임팩트에서 몸통 길이의 ${n1(Math.abs(m.headSide))}%만큼 ${m.headSide > 0 ? '오른쪽' : '왼쪽'}으로 쏠렸습니다. 체중 이동이 머리까지 끌고 가는 '스웨이' 경향입니다.`);
+      out.drills.push(DRILLS.sway);
+      penalty += sl === 'warn' ? 6 : 11;
+    } else if (impact) {
+      add(out.good, `머리의 좌우 이동이 ${n1(Math.abs(m.headSide))}%로 안정적입니다. 회전축이 고정되어 있습니다.`);
+    }
+
+    // 하체(무릎) 안정
+    const kl = level(Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta)), TH.knee);
+    if (kl === 'bad') {
+      add(out.fix, `임팩트에서 무릎이 최대 ${n1(Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta)))}° 펴집니다. 하체가 밀어 올리며 상체가 같이 일어나는 패턴입니다.`);
+      out.drills.push(DRILLS.knee);
+      penalty += 8;
+    } else if (kl === 'warn') {
+      add(out.fix, `무릎 각도가 ${n1(Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta)))}° 바뀝니다. 임팩트까지 살짝만 더 버텨 보세요.`);
+      penalty += 4;
+    }
+  }
+
+  /* ---- 백스윙 톱: 축 유지 / 어깨 회전 ---- */
+  if (top) {
+    const t = compare(A, top);
+    out.rows.push(
+      { label: '톱에서 머리 높이', from: '기준', to: `${f1(t.headUp)}%`, delta: `${f1(t.headUp)}%`, level: level(Math.abs(t.headUp), TH.headUp) },
+      { label: '톱에서 머리 좌우', from: '기준', to: `${f1(t.headSide)}%`, delta: `${f1(t.headSide)}%`, level: level(Math.abs(t.headSide), TH.headSide) },
+      { label: '톱에서 척추 기울기', from: `${n1(Math.abs(A.spine))}°`, to: `${n1(Math.abs(top.spine))}°`, delta: `${f1(t.leanDelta)}°`, level: level(Math.abs(t.leanDelta), TH.lean) }
+    );
+    if (level(Math.abs(t.headUp), TH.headUp) === 'bad') {
+      add(out.fix, `백스윙 톱에서 머리가 ${n1(Math.abs(t.headUp))}% 올라갑니다. 톱에서 상체가 일어나면 다운스윙 때 머리를 다시 내려야 해 타이밍이 흔들립니다.`);
+      out.drills.push(DRILLS.head);
+      penalty += 8;
+    }
+    if (level(Math.abs(t.headSide), TH.headSide) === 'bad') {
+      add(out.fix, `톱에서 머리가 ${n1(Math.abs(t.headSide))}% ${t.headSide > 0 ? '오른쪽' : '왼쪽'}으로 이동합니다. 오른발 안쪽에 체중을 남겨 두는 감각이 필요합니다.`);
+      out.drills.push(DRILLS.sway);
+      penalty += 6;
+    }
+  }
+
+  /* ---- 피니시: 밸런스 / 회전 ---- */
+  if (finish) {
+    const f = compare(A, finish);
+    out.rows.push(
+      { label: '피니시 어깨 폭 비율', from: '100%', to: `${Math.round(f.shWidthRatio * 100)}%`, delta: `${Math.round((f.shWidthRatio - 1) * 100)}%`, level: f.shWidthRatio < 0.85 ? 'ok' : 'warn', hint: f.shWidthRatio < 0.85 ? '타깃 쪽으로 회전' : '회전 부족' },
+      { label: '피니시 머리 위치', from: '기준', to: `${f1(f.headOverAnkle)}%`, delta: `${f1(f.headOverAnkle)}%`, level: Math.abs(f.headOverAnkle) < 25 ? 'ok' : 'warn' }
+    );
+    if (f.shWidthRatio >= 0.85) {
+      add(out.fix, `피니시에서 어깨가 타깃을 향해 충분히 돌지 않았습니다(어깨 폭 ${Math.round(f.shWidthRatio * 100)}%). 피니시까지 몸을 다 돌리면 방향성이 좋아집니다.`);
+      out.drills.push(DRILLS.turn, DRILLS.balance);
+      penalty += 6;
+    } else {
+      add(out.good, `피니시에서 어깨가 타깃 쪽으로 잘 돌아갔습니다(어깨 폭 ${Math.round(f.shWidthRatio * 100)}%). 스윙이 끝까지 진행된 형태입니다.`);
+    }
+  }
+
+  /* ---- 보기별 한계 안내 ---- */
+  if (view === '정면') {
+    out.notes.push('정면 촬영은 앞뒤 기울기(척추각·얼리 익스텐션)를 정확히 볼 수 없습니다. 그 항목은 참고만 하고, 후면(타깃 방향) 촬영으로 한 번 더 확인해 보세요.');
+  } else {
+    out.notes.push('후면(타깃 방향) 촬영은 좌우 움직임과 척추 기울기를 보기 좋습니다. 어깨 회전량은 2D 추정이라 실제보다 작게 보일 수 있습니다.');
+  }
+
+  // 중복 드릴 제거
+  const seen = new Set();
+  out.drills = out.drills.filter(d => (seen.has(d.title) ? false : (seen.add(d.title), true)));
+  out.good = [...new Set(out.good)];
+  out.fix = [...new Set(out.fix)];
+
+  out.score = clamp(Math.round(100 - penalty), 35, 98);
+  out.verdict =
+    out.score >= 88 ? '매우 안정적입니다. 이 감각을 유지하세요.' :
+    out.score >= 75 ? '전체적으로 좋습니다. 아래 교정 포인트 1~2개만 다듬으면 됩니다.' :
+    out.score >= 60 ? '기본 축은 잡혀 있습니다. 교정 포인트를 하나씩 연습해 보세요.' :
+    '몸통 축이 흔들리는 편입니다. 어드레스 자세와 하체 고정부터 연습해 보세요.';
+  return out;
+}
+
+/** 스윙 궤적 통계 (손목 경로). points: [{x,y}] 정규화, address 기준 요약 */
+export function trajectoryStats(points, A) {
+  if (!points || points.length < 3 || !A) return null;
+  const ys = points.map(p => p.y), xs = points.map(p => p.x);
+  const top = points[ys.indexOf(Math.min(...ys))];
+  const width = (Math.max(...xs) - Math.min(...xs)) / A.torso * 100;
+  const height = (Math.max(...ys) - Math.min(...ys)) / A.torso * 100;
+  return {
+    width: Math.round(width), height: Math.round(height),
+    topX: (top.x - A.sh.x) / A.torso * 100,
+    topY: (A.sh.y - top.y) / A.torso * 100,
+    count: points.length
+  };
+}

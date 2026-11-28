@@ -1,0 +1,20 @@
+{
+  "name": "골프 스윙 체크 — AI 자세 분석",
+  "short_name": "스윙체크",
+  "description": "스윙 영상을 올리면 AI가 관절·척추선·머리 위치를 표시하고, 어드레스 대비 임팩트 자세를 수치로 비교해 교정 포인트와 연습 드릴을 알려 줍니다.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "fullscreen"],
+  "orientation": "portrait",
+  "background_color": "#07130f",
+  "theme_color": "#07130f",
+  "categories": ["sports", "health", "fitness"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
