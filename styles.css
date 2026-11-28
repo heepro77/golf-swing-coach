@@ -227,13 +227,14 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:2px solid #0b1
 .verdict{font-size:12.5px;color:var(--muted);margin:0 0 10px;line-height:1.6}
 .table{display:flex;flex-direction:column;gap:1px;margin:0 0 12px;background:var(--line);border-radius:10px;overflow:hidden}
 .trow{
-  display:grid;grid-template-columns:1.35fr 1fr auto;gap:6px;align-items:center;
+  display:grid;grid-template-columns:1fr auto;grid-template-areas:"lab dl" "val val";
+  gap:2px 8px;align-items:baseline;
   background:#0c1b14;padding:8px 10px;font-size:11.5px;
 }
-.trow .lab{color:var(--muted)}
-.trow .val{font-variant-numeric:tabular-nums;color:var(--text)}
-.trow .val s{color:var(--dim);text-decoration:none;font-size:10.5px}
-.trow .dl{font-variant-numeric:tabular-nums;font-weight:800;font-size:11.5px;min-width:52px;text-align:right}
+.trow .lab{grid-area:lab;color:var(--muted);font-size:11.5px}
+.trow .val{grid-area:val;font-variant-numeric:tabular-nums;color:#b9cfc2;font-size:10.5px;line-height:1.4}
+.trow .val s{color:var(--dim);text-decoration:none;font-size:10px}
+.trow .dl{grid-area:dl;font-variant-numeric:tabular-nums;font-weight:800;font-size:12px;text-align:right;white-space:nowrap}
 .trow .dl.ok{color:var(--green)}
 .trow .dl.warn{color:var(--gold)}
 .trow .dl.bad{color:var(--red)}
