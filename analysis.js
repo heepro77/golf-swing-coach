@@ -281,11 +281,11 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
   if (finish) {
     const f = compare(A, finish);
     out.rows.push(
-      { label: '피니시 어깨 폭 비율', from: '100%', to: `${Math.round(f.shWidthRatio * 100)}%`, delta: `${Math.round((f.shWidthRatio - 1) * 100)}%`, level: f.shWidthRatio < 0.2 ? 'warn' : f.shWidthRatio < 0.85 ? 'ok' : 'warn', hint: f.shWidthRatio < 0.2 ? '읽기 어려움' : f.shWidthRatio < 0.85 ? '타깃 쪽으로 회전' : '회전 부족' },
+      { label: '피니시 어깨 폭 비율', from: '100%', to: `${Math.min(999, Math.round(f.shWidthRatio * 100))}%`, delta: `${Math.min(999, Math.round((f.shWidthRatio - 1) * 100))}%`, level: (f.shWidthRatio < 0.2 || f.shWidthRatio > 1.3) ? 'warn' : f.shWidthRatio < 0.85 ? 'ok' : 'warn', hint: (f.shWidthRatio < 0.2 || f.shWidthRatio > 1.3) ? '판단 어려움' : f.shWidthRatio < 0.85 ? '타깃 쪽으로 회전' : '회전 부족' },
       { label: '피니시 머리 위치', from: '기준', to: `${f1(f.headOverAnkle)}%`, delta: `${f1(f.headOverAnkle)}%`, level: Math.abs(f.headOverAnkle) < 25 ? 'ok' : 'warn' }
     );
-    if (f.shWidthRatio < 0.2) {
-      add(out.fix, '피니시에서 어깨 폭이 거의 0에 가깝게 읽혀 회전량을 판단하기 어렵습니다. 이 프레임이 스윙 동작이 아닐 수 있으니 피니시를 다시 캡처해 보세요.');
+    if (f.shWidthRatio < 0.2 || f.shWidthRatio > 1.3) {
+      add(out.fix, '피니시 자세의 어깨 폭이 어드레스와 크게 달라 회전량을 판단하기 어렵습니다. 피니시 프레임을 다시 캡처해 주세요.');
     } else if (f.shWidthRatio >= 0.85) {
       add(out.fix, `피니시에서 어깨가 타깃을 향해 충분히 돌지 않았습니다(어깨 폭 ${Math.round(f.shWidthRatio * 100)}%). 피니시까지 몸을 다 돌리면 방향성이 좋아집니다.`);
       out.drills.push(DRILLS.turn, DRILLS.balance);

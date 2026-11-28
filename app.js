@@ -2,7 +2,7 @@
  * app.js — 골프 스윙 체크 PWA
  * 영상 선택 → 프레임 이동 → MediaPipe Pose Landmarker 분석 → 4구간 캡처 → 수치·피드백 → localStorage 기록/비교
  */
-import { summarize, compare, buildAnalysis, trajectoryStats } from './analysis.js?v=6';
+import { summarize, compare, buildAnalysis, trajectoryStats } from './analysis.js?v=7';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -712,7 +712,7 @@ async function autoPhases() {
   const dur = state.duration;
   const t0 = Math.min(0.12, dur * 0.04);
   const t1 = dur * 0.98;
-  const N = 12;
+  const N = 16;
   const samples = [];
   try {
     for (let i = 0; i < N; i++) {
@@ -729,16 +729,32 @@ async function autoPhases() {
     }
     // 어드레스: 첫 샘플(스윙 전 정지 구간)이 가장 안정적
     const address = samples[0];
-    // 톱: 클립 앞 55% 안에서 손이 가장 높은(화면 y 최소) 프레임
-    const upTo = samples.filter(s => s.t > address.t && s.t <= dur * 0.55);
-    if (!upTo.length) { toast('스윙 구간을 찾지 못했습니다. 직접 캡처해 주세요.', 2800); return; }
-    const top = upTo.reduce((a, b) => (b.wy < a.wy ? b : a), upTo[0]);
-    // 임팩트: 톱 이후 1.2초 안에서 손이 가장 낮은 프레임
-    const impactWin = samples.filter(s => s.t > top.t && s.t <= Math.min(top.t + 1.2, dur * 0.88));
-    const impact = impactWin.length ? impactWin.reduce((a, b) => (b.wy > a.wy ? b : a), impactWin[0]) : samples[samples.indexOf(top) + 1] || top;
-    // 피니시: 임팩트 이후 2.2초 안에서 손이 다시 높아진 프레임
-    const finWin = samples.filter(s => s.t > impact.t + 0.07 && s.t <= Math.min(impact.t + 2.2, dur * 0.99));
-    const finish = finWin.length ? finWin.reduce((a, b) => (b.wy < a.wy ? b : a), finWin[finWin.length - 1]) : samples[samples.length - 1];
+    // 다운스윙 = 손이 가장 빠르게 내려가는 구간(vy 최대)
+    let down = null;
+    for (let i = 1; i < samples.length; i++) {
+      const dt = samples[i].t - samples[i - 1].t;
+      if (dt <= 0) continue;
+      const vy = (samples[i].wy - samples[i - 1].wy) / dt;
+      if (!down || vy > down.vy) down = { i, vy };
+    }
+    let top, impact, finish;
+    if (down && down.vy > 0.05) {
+      impact = samples[down.i];
+      const before = samples.slice(0, down.i);
+      top = before.length ? before.reduce((a, b) => (b.wy < a.wy ? b : a), before[0]) : address;
+      const after = samples.filter(s => s.t >= impact.t && s.t <= Math.min(impact.t + 1.8, dur));
+      finish = after.length ? after.reduce((a, b) => (b.wy < a.wy ? b : a), after[after.length - 1]) : samples[samples.length - 1];
+      if (finish.t <= impact.t) finish = samples[samples.length - 1];
+    } else {
+      // 손이 내려가는 구간이 뚜렷하지 않으면 손 높이 기준으로 추정
+      const upTo = samples.filter(s => s.t > address.t && s.t <= dur * 0.6);
+      if (!upTo.length) { toast('스윙 구간을 찾지 못했습니다. 직접 캡처해 주세요.', 2800); return; }
+      top = upTo.reduce((a, b) => (b.wy < a.wy ? b : a), upTo[0]);
+      const impactWin = samples.filter(s => s.t > top.t && s.t <= Math.min(top.t + 1.2, dur * 0.9));
+      impact = impactWin.length ? impactWin.reduce((a, b) => (b.wy > a.wy ? b : a), impactWin[0]) : samples[samples.indexOf(top) + 1] || top;
+      const finWin = samples.filter(s => s.t > impact.t + 0.07 && s.t <= Math.min(impact.t + 2.2, dur * 0.99));
+      finish = finWin.length ? finWin.reduce((a, b) => (b.wy < a.wy ? b : a), finWin[finWin.length - 1]) : samples[samples.length - 1];
+    }
 
     for (const [key, sm] of [['address', address], ['top', top], ['impact', impact], ['finish', finish]]) {
       await seekTo(sm.t);
