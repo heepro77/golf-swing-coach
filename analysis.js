@@ -629,15 +629,25 @@ export function localSpan(S, ys, window = 0.6) {
   return out;
 }
 
-/** idx(다운스윙)에서 뒤로 가며 손이 가장 높았던(국소 최저 y) 프레임 = 백스윙 톱 */
-export function pickTopIndexBefore(sm, idx, span = 0) {
-  let i = idx, best = idx, bestY = sm[idx];
-  const tol = Math.max(0.012, span * 0.08);
-  while (i > 0) {
-    i--;
-    if (sm[i] < bestY - 1e-9) { bestY = sm[i]; best = i; }
-    else if (sm[i] > bestY + tol) break;   // 손이 다시 내려가기 시작 → 톱을 지났다
+/**
+ * idx(다운스윙) 직전의 백스윙 톱 = 손이 올라가다가(vy<0) 내려가기 시작(vy>0)한 마지막 전환점.
+ * 최고점(최소 y)만 찾으면 느린 추적 드리프트에 끌려 몇 초 전으로 갈 수 있어, 방향 전환을 쓴다.
+ * 전환점을 못 찾으면 maxBack초 안의 최고점으로 대체한다.
+ */
+export function pickTopIndexBefore(sm, idx, { span = 0, maxBack = 4, S = null } = {}) {
+  const tol = Math.max(0.004, span * 0.03);
+  const tOf = i => (S ? S[i].t : i);
+  const tIdx = tOf(idx);
+  let cross = -1;
+  for (let i = idx; i > 0; i--) {
+    if (tIdx - tOf(i) > maxBack) break;
+    if (sm[i] - sm[i - 1] > tol) { cross = i - 1; break; }
   }
+  if (cross >= 0) return cross;
+  let lo = 0;
+  if (S) { lo = idx; while (lo > 0 && tIdx - tOf(lo - 1) <= maxBack) lo--; }
+  let best = lo;
+  for (let i = lo; i <= idx; i++) if (sm[i] < sm[best]) best = i;
   return best;
 }
 
@@ -677,7 +687,7 @@ export function detectSwing(samples, { duration = null } = {}) {
 
   /* 2) 백스윙 톱: 다운스윙 직전에 손이 가장 높이 올라간(국소 최저 y) 프레임.
    *    슬로우모션에서 톱 정지 구간이 길면 그 구간의 '처음'을 톱으로 본다. */
-  let topIdx = pickTopIndexBefore(sm, downIdx, range);
+  let topIdx = pickTopIndexBefore(sm, downIdx, { span: range, maxBack: 4, S });
   const topBand = Math.max(0.008, range * 0.03);
   while (topIdx > 0 && sm[topIdx - 1] <= sm[topIdx] + topBand) topIdx--;
   const topT0 = S[topIdx].t;

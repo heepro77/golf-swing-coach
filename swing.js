@@ -57,6 +57,7 @@ const state = {
   cmpSel: [],
   compareMode: false,
   detailId: null,
+  autoToken: 0,        // 영상을 바꾸면 진행 중인 자동 추정을 중단시키는 토큰
   recapKey: null       // 그래프에서 고른 '다시 캡처' 대상 구간
 };
 
@@ -209,6 +210,9 @@ async function loadFile(file) {
   state.phases = {};
   state.series = [];
   state.recapKey = null;
+  state.autoToken++;      // 이전 영상의 자동 추정은 여기서 중단
+  state.autoRun = false;
+  busy(false);
   state.traces = { wrist: [], head: [] };
   state.strokes = [];
   state.lm = null;
@@ -733,12 +737,13 @@ async function grabPose(t, maxW = AUTO.coarseW) {
 }
 
 /** 1단계: 영상 전체를 훑어 손목 좌표(x, y)와 속도를 모은다 */
-async function coarseScan(dur, setText) {
+async function coarseScan(dur, setText, shouldStop = () => false) {
   const t0 = Math.min(0.1, dur * 0.03);
   const t1 = Math.max(t0 + 0.1, dur * 0.97);
   const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep) + 1, 18, AUTO.coarseMax);
   const out = [];
   for (let i = 0; i < n; i++) {
+    if (shouldStop()) return out;
     setText(`1단계 · 전체 훑기 ${i + 1} / ${n}`);
     const sm = await grabPose(t0 + (t1 - t0) * i / (n - 1), AUTO.coarseW);
     if (sm) out.push(sm);
@@ -748,12 +753,13 @@ async function coarseScan(dur, setText) {
 }
 
 /** 2단계: 좁힌 구간을 프레임 간격 수준으로 촘촘히 다시 훑는다 */
-async function fineScan(win, label, setText, { step = 0.04, max = 16 } = {}) {
+async function fineScan(win, label, setText, { step = 0.04, max = 16 } = {}, shouldStop = () => false) {
   const [lo, hi] = win;
   if (!(hi > lo)) return [];
   const n = clamp(Math.round((hi - lo) / step) + 1, 3, max);
   const out = [];
   for (let i = 0; i < n; i++) {
+    if (shouldStop()) return out;
     setText(`2단계 · ${label} 정밀 탐색 ${i + 1} / ${n}`);
     const sm = await grabPose(lo + (hi - lo) * i / (n - 1), AUTO.fineW);
     if (sm) out.push(sm);
@@ -790,6 +796,8 @@ async function autoPhases({ auto = false } = {}) {
     return;
   }
   state.autoRun = true;
+  const token = ++state.autoToken;
+  const stale = () => token !== state.autoToken;
   const wasPos = video.currentTime;
   const dur = state.duration;
   stopPlayback();
@@ -797,7 +805,8 @@ async function autoPhases({ auto = false } = {}) {
   busy(true, '스윙 구간을 자동으로 찾는 중…');
   try {
     /* 1단계 — 영상 전체 훑기 */
-    const coarse = await coarseScan(dur, setText);
+    const coarse = await coarseScan(dur, setText, stale);
+    if (stale()) return;
     if (coarse.length < 5) {
       toast('몸을 충분히 찾지 못했습니다. 전신이 나오게 다시 찍어 주세요.', 3200);
       await seekTo(wasPos);
@@ -815,11 +824,12 @@ async function autoPhases({ auto = false } = {}) {
     /* 2단계 — 후보 구간 정밀 재탐색 (임팩트는 프레임 간격 수준으로 촘촘히) */
     const fps = state.fps || 30;
     const fine = {
-      address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.06, max: 8 }),
-      top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.05), max: 16 }),
-      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / fps, 0.02, 0.04), max: 26 }),
-      finish: await fineScan(plan.windows.finish, '피니시', setText, { step: 0.06, max: 14 })
+      address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.06, max: 8 }, stale),
+      top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.05), max: 16 }, stale),
+      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / fps, 0.02, 0.04), max: 26 }, stale),
+      finish: await fineScan(plan.windows.finish, '피니시', setText, { step: 0.06, max: 14 }, stale)
     };
+    if (stale()) return;
     state.series = mergeSeries([
       ...coarse,
       ...fine.address, ...fine.top, ...fine.impact, ...fine.finish
@@ -888,11 +898,13 @@ async function autoPhases({ auto = false } = {}) {
     }
   } catch (e) {
     console.error(e);
-    toast('자동 추정에 실패했습니다. 직접 캡처해 주세요.');
+    if (!stale()) toast('자동 추정에 실패했습니다. 직접 캡처해 주세요.');
     try { await seekTo(wasPos); } catch {}
   } finally {
-    state.autoRun = false;
-    busy(false);
+    if (!stale()) {
+      state.autoRun = false;
+      busy(false);
+    }
   }
 }
 
