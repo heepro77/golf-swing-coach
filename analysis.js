@@ -260,17 +260,27 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
   /* ---- 백스윙 톱: 축 유지 / 어깨 회전 ---- */
   if (top) {
     const t = compare(A, top);
+    // 야간·원거리 영상에서 톱 자세(두 손이 머리 위)의 머리 좌표가 튀는 경우가 있어,
+    // 몸통 길이의 30%/55% 를 넘는 이동은 '수치'로 단정하지 않고 판단 불가로 표시한다.
+    const wildTop = Math.abs(t.headUp) > 30 || Math.abs(t.headSide) > 55;
     out.rows.push(
-      { label: '톱에서 머리 높이', from: '기준', to: `${f1(t.headUp)}%`, delta: `${f1(t.headUp)}%`, level: level(Math.abs(t.headUp), TH.headUp) },
-      { label: '톱에서 머리 좌우', from: '기준', to: `${f1(t.headSide)}%`, delta: `${f1(t.headSide)}%`, level: level(Math.abs(t.headSide), TH.headSide) },
+      wildTop
+        ? { label: '톱에서 머리 높이', from: '기준', to: '—', delta: '—', level: 'warn', hint: '판단 어려움' }
+        : { label: '톱에서 머리 높이', from: '기준', to: `${f1(t.headUp)}%`, delta: `${f1(t.headUp)}%`, level: level(Math.abs(t.headUp), TH.headUp) },
+      wildTop
+        ? { label: '톱에서 머리 좌우', from: '기준', to: '—', delta: '—', level: 'warn', hint: '판단 어려움' }
+        : { label: '톱에서 머리 좌우', from: '기준', to: `${f1(t.headSide)}%`, delta: `${f1(t.headSide)}%`, level: level(Math.abs(t.headSide), TH.headSide) },
       { label: '톱에서 척추 기울기', from: `${n1(Math.abs(A.spine))}°`, to: `${n1(Math.abs(top.spine))}°`, delta: `${f1(t.leanDelta)}°`, level: level(Math.abs(t.leanDelta), TH.lean) }
     );
-    if (level(Math.abs(t.headUp), TH.headUp) === 'bad') {
+    if (wildTop) {
+      out.notes.push('톱 프레임에서 머리 위치를 안정적으로 읽지 못해 머리 관련 수치는 표시하지 않았습니다(야간·원거리 촬영에서 흔합니다). 톱 구간을 조금 옮겨 다시 캡처하면 정확해집니다.');
+    }
+    if (!wildTop && level(Math.abs(t.headUp), TH.headUp) === 'bad') {
       add(out.fix, `백스윙 톱에서 머리가 ${n1(Math.abs(t.headUp))}% 올라갑니다. 톱에서 상체가 일어나면 다운스윙 때 머리를 다시 내려야 해 타이밍이 흔들립니다.`);
       out.drills.push(DRILLS.head);
       penalty += 8;
     }
-    if (level(Math.abs(t.headSide), TH.headSide) === 'bad') {
+    if (!wildTop && level(Math.abs(t.headSide), TH.headSide) === 'bad') {
       add(out.fix, `톱에서 머리가 ${n1(Math.abs(t.headSide))}% ${t.headSide > 0 ? '오른쪽' : '왼쪽'}으로 이동합니다. 오른발 안쪽에 체중을 남겨 두는 감각이 필요합니다.`);
       out.drills.push(DRILLS.sway);
       penalty += 6;
@@ -609,11 +619,20 @@ export function pickFinishFrame(samples, { afterT = -Infinity, beforeT = Infinit
     }
     return n ? sum / n : Infinity;
   };
-  // 손이 가장 높이 올라온 지점(피니시 자세). 잡음 한 점이 이기지 않도록 평활값을,
-  // 같은 높이가 여럿이면 가장 이른 프레임을 쓴다.
-  let best = 0;
-  for (let i = 1; i < S.length; i++) if (smY[i] < smY[best] - 0.002) best = i;
-  return { i: best, t: S[best].t, sample: S[best], steady: quietAfter(best) <= thr };
+  // 손이 높고, 그 뒤로 잠긠 움직임이 잦아든(피니시 자세로 버티는) 프레임 중 가장 높은 자세.
+  // 팔로우스루 중간에도 손은 높지만 속도가 빨라 앞의 조건에서 걸러진다.
+  let best = -1;
+  for (let i = 0; i < S.length; i++) {
+    if (quietAfter(i) > thr) continue;
+    if (best < 0 || smY[i] < smY[best] - 1e-6) best = i;
+  }
+  if (best < 0) {
+    // 잠기지 않는 영상(끝까지 관성으로 돌아가는 스윙)은 가장 높은 점만 본다
+    best = 0;
+    for (let i = 1; i < S.length; i++) if (smY[i] < smY[best] - 1e-9) best = i;
+    return { i: best, t: S[best].t, sample: S[best], steady: false };
+  }
+  return { i: best, t: S[best].t, sample: S[best], steady: true };
 }
 
 const nearestSample = (S, t) => {

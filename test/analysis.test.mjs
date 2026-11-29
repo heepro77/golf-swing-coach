@@ -478,3 +478,15 @@ test('swingCandidates: 발이 움직이는 구간(걷기)은 점수가 낮다', 
   const cands = swingCandidates(walk, {});
   assert.ok(cands.every(c => c.stance < 0.2), JSON.stringify(cands.map(c => c.stance)));
 });
+
+test('buildAnalysis: 톱 프레임의 머리 좌표가 튀면(야간 원거리) 수치 대신 판단 어려움으로 표시한다', () => {
+  const A = baseSummary();
+  // 톱에서 머리가 몸통 길이의 90% 만큼 왼쪽으로 튄 경우(실제 영상에서 나온 값)
+  const top = baseSummary({ head: { x: 0.5 - 0.2 * 90 / 100, y: 0.3 } });
+  const out = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: A }, top: { summary: top } }, view: '후면' });
+  const row = out.rows.find(r => r.label === '톱에서 머리 좌우');
+  assert.equal(row.level, 'warn');
+  assert.equal(row.hint, '판단 어려움');
+  assert.ok(!out.fix.some(t => t.includes('톱에서 머리')), out.fix.join('|'));
+  assert.ok(out.notes.some(n => n.includes('톱 프레임')));
+});

@@ -842,9 +842,17 @@ async function autoPhases({ auto = false } = {}) {
     const fine = {
       address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.05, max: 8 }, stale),
       top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.045), max: 18 }, stale),
-      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / (fps * 1.5), 0.02, 0.03), max: 26 }, stale),
-      finish: await fineScan(plan.windows.finish, '피니시', setText, { step: 0.06, max: 14 }, stale)
+      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / (fps * 1.5), 0.02, 0.03), max: 26 }, stale)
     };
+    if (stale()) return;
+    // 임팩트를 먼저 확정하고, 피니시는 '임팩트 + 0.4~1.7초'로 다시 잡는다.
+    // (1단계 피니시 추정을 기준으로 잡으면 팔로우스루 중간이 구간에 들어와 피니시로 잡혔다)
+    const impactPick = pickImpactFrame(fine.impact) || plan.phases.impact;
+    const finLo = clamp(impactPick.t + 0.4, 0, Math.max(0, dur - 0.02));
+    const finHi = clamp(impactPick.t + 1.7, 0, Math.max(0, dur - 0.02));
+    fine.finish = finHi - finLo > 0.2
+      ? await fineScan([finLo, finHi], '피니시', setText, { step: 0.06, max: 18 }, stale)
+      : [];
     if (stale()) return;
     state.series = mergeSeries([
       ...coarse,
@@ -853,8 +861,8 @@ async function autoPhases({ auto = false } = {}) {
     const pick = {
       address: pickAddressFrame(fine.address, { endT: plan.phases.address.t + 0.25, minWy: plan.addressHeight }) || plan.phases.address,
       top: pickTopFrame(fine.top) || plan.phases.top,
-      impact: pickImpactFrame(fine.impact) || plan.phases.impact,
-      finish: pickFinishFrame(fine.finish) || plan.phases.finish
+      impact: impactPick,
+      finish: pickFinishFrame(fine.finish, { peakSpeed: Math.max(...wristSpeeds(state.series), 0) }) || plan.phases.finish
     };
 
     /* 구간 순서 보정 (address < top < impact < finish) */
