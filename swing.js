@@ -5,7 +5,7 @@
 import {
   summarize, compare, buildAnalysis, trajectoryStats,
   detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame
-} from './analysis.js?v=11';
+} from './analysis.js?v=12';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -713,7 +713,7 @@ const AUTO = {
   coarseW: 400,     // 1단계 분석 해상도
   fineW: 480,       // 2단계 분석 해상도
   coarseStep: 0.1,  // 1단계 샘플 간격(초)
-  fineMax: 30,      // 구간당 2단계 최대 프레임 수
+  fineMax: 24,      // 구간당 2단계 최대 프레임 수
   minGap: 0.03      // 구간 사이 최소 간격(초)
 };
 
@@ -731,7 +731,7 @@ async function grabPose(t, maxW = AUTO.coarseW) {
 async function coarseScan(dur, setText) {
   const t0 = Math.min(0.1, dur * 0.03);
   const t1 = Math.max(t0 + 0.1, dur * 0.97);
-  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep), 18, 40);
+  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep), 16, 32);
   const out = [];
   for (let i = 0; i < n; i++) {
     setText(`1단계 · 전체 훑기 ${i + 1} / ${n}`);
@@ -800,7 +800,7 @@ async function autoPhases({ auto = false } = {}) {
       finish: await fineScan(plan.windows.finish, '피니시', setText)
     };
     const pick = {
-      address: pickAddressFrame(fine.address) || plan.phases.address,
+      address: pickAddressFrame(fine.address, { minWy: plan.addressHeight }) || plan.phases.address,
       top: pickTopFrame(fine.top) || plan.phases.top,
       impact: pickImpactFrame(fine.impact) || plan.phases.impact,
       finish: pickFinishFrame(fine.finish) || plan.phases.finish

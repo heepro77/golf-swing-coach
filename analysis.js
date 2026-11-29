@@ -421,25 +421,14 @@ function downVelocities(S) {
 /**
  * 어드레스: 백스윙이 본격적으로 시작되기 직전, 가장 오래 안정적으로 멈춰 있던 프레임.
  * 첫 프레임을 무조건 쓰지 않는다(영상 앞부분에 준비 동작·걸음이 섞여도 OK).
+ * minWy: 이 높이(y)보다 위로 올라간 프레임은 후보에서 뺀다 — 슬로우모션에서
+ *        백스윙 톱 근처의 '멈춘 듯한 구간'을 어드레스로 착각하지 않게 한다.
  */
-export function pickAddressFrame(samples, { endT = Infinity, quietWindow = 0.18 } = {}) {
+export function pickAddressFrame(samples, { endT = Infinity, quietWindow = 0.18, minWy = -Infinity } = {}) {
   const { S, v, peak } = seriesInfo(samples);
   const list = S.filter(s => s.t <= endT + 1e-6);
   if (list.length < 2) return null;
   const vv = v.slice(0, list.length);
-  // 백스윙 시작으로 볼 만한 속도 — 슬로우모션(속도가 작게 보임)에서도 잡히도록 peak에 비례
-  const thr = Math.max(peak * 0.22, Math.min(0.18, peak * 0.4));
-  const moving = Math.max(...vv);
-  // 영상 앞부분의 준비 동작·걸음과 실제 백스윙을 구분하기 위해,
-  // 가장 빠른 순간(다운스윙)에서 거꾸로 되짚어 '움직임이 시작된 지점'을 찾는다.
-  let bound = list.length - 1;                    // 어드레스 후보의 마지막 인덱스
-  let motionT = list[list.length - 1].t;
-  if (moving > thr * 0.5) {
-    let start = vv.indexOf(moving);
-    while (start > 0 && vv[start - 1] > thr * 0.5) start--;
-    bound = Math.max(0, start - 1);
-    motionT = list[start].t;
-  }
   // 각 프레임 주변(±quietWindow초)의 평균 속도 = 그 시점이 얼마나 조용했는지
   const local = list.map(s => {
     let sum = 0, n = 0;
@@ -448,17 +437,29 @@ export function pickAddressFrame(samples, { endT = Infinity, quietWindow = 0.18 
     }
     return sum / Math.max(n, 1);
   });
-  let calmest = 0;
-  for (let i = 1; i <= bound; i++) if (local[i] < local[calmest]) calmest = i;
+  const yMin = Math.min(...list.map(s => s.wy)), yMax = Math.max(...list.map(s => s.wy));
+  const gate = Number.isFinite(minWy) ? minWy : yMin + (yMax - yMin) * 0.35;
+  let pool = list.map((s, i) => i).filter(i => list[i].wy >= gate);
+  if (!pool.length) pool = list.map((s, i) => i); // 게이트에 걸리는 프레임이 없으면 전체에서
+  let calmest = pool[0];
+  for (const i of pool) if (local[i] < local[calmest]) calmest = i;
   const minLocal = local[calmest];
   // 비슷하게 조용한 프레임 중 백스윙에 가장 가까운(늦은) 것을 고른다
   let chosen = calmest;
-  for (let i = bound; i >= 0; i--) {
+  for (let k = pool.length - 1; k >= 0; k--) {
+    const i = pool[k];
     if (local[i] <= minLocal * 1.25 + 0.02) { chosen = i; break; }
+  }
+  // 백스윙이 본격적으로 시작되는 시점 = 손이 어드레스 높이에서 눈에 띄게 올라간 첫 프레임
+  const minY = yMin;
+  const riseTo = list[chosen].wy - (list[chosen].wy - minY) * 0.15;
+  let motionStartT = list[list.length - 1].t;
+  for (let i = chosen + 1; i < list.length; i++) {
+    if (list[i].wy <= riseTo) { motionStartT = list[i].t; break; }
   }
   return {
     i: chosen, t: list[chosen].t, sample: list[chosen],
-    motionStartT: motionT,   // 백스윙이 시작되는 시점
+    motionStartT,   // 백스윙이 시작되는 시점
     peak, quiet: minLocal
   };
 }
@@ -544,19 +545,25 @@ export function detectSwing(samples, { duration = null } = {}) {
     return { ok: false, reason: 'no-motion', motion: { peak, range }, phases: null, windows: null };
   }
   const lastT = duration || S[S.length - 1].t;
-  const A = pickAddressFrame(S);
-  if (!A) return { ok: false, reason: 'too-few', phases: null, windows: null };
-  const backT = clamp(A.motionStartT, A.t + 0.03, lastT);
 
-  // 다운스윙(손목이 가장 빠르게 내려가는 지점)을 톱 탐색의 상한으로 쓴다.
-  // 피니시가 백스윙 톱보다 손이 높은 스윙도 많아, 전체 최고점을 톱으로 보면 틀린다.
+  // 다운스윙(손목이 가장 빠르게 내려가는 지점)을 먼저 찾는다.
+  // 피니시가 백스윙 톱보다 손이 높은 스윙이 많아, 전체 최고점을 톱으로 보면 틀린다.
   const dv = downVelocities(S);
   let downIdx = 0;
   for (let i = 1; i < dv.length; i++) if (dv[i] > dv[downIdx]) downIdx = i;
   const downT = S[downIdx].t;
-  const topPick = (downT > backT + 0.03 ? pickTopFrame(S, { afterT: backT, beforeT: downT }) : null)
-    || pickTopFrame(S, { afterT: backT });
+
+  // 톱 후보 → 그 높이를 기준으로 어드레스(손이 낮게 안정된 프레임) → 톱 확정
+  const roughTop = (downT > S[0].t + 0.03 ? pickTopFrame(S, { beforeT: downT }) : null) || pickTopFrame(S);
+  const yTop = roughTop ? roughTop.sample.wy : Math.min(...ys);
+  const yLow = Math.max(...ys);
+  const minWy = yTop + (yLow - yTop) * 0.35; // 손이 최저점 근처에 있는 프레임만 어드레스 후보
+  const A = pickAddressFrame(S, { endT: roughTop ? roughTop.t : lastT, minWy }) || {
+    t: S[0].t, sample: S[0], motionStartT: (roughTop ? roughTop.t : lastT)
+  };
+  const topPick = (downT > A.t + 0.08 ? pickTopFrame(S, { afterT: A.t + 0.05, beforeT: downT }) : null) || roughTop;
   const topT = topPick ? topPick.t : clamp(A.t + (lastT - A.t) * 0.35, A.t + 0.05, lastT);
+
   const impactPick = pickImpactFrame(S, { afterT: topT + 0.03, beforeT: lastT });
   const impactT = impactPick ? impactPick.t : clamp(topT + (lastT - topT) * 0.25, topT + 0.02, lastT);
   const finishPick = pickFinishFrame(S, { afterT: impactT + 0.03, beforeT: lastT });
@@ -572,6 +579,7 @@ export function detectSwing(samples, { duration = null } = {}) {
     if (!(times[i + 1] > times[i] + gap)) times[i] = Math.max(0, times[i + 1] - gap);
   }
 
+  const backT = clamp(A.motionStartT || times[1], times[0] + 0.03, lastT);
   const window = (lo, hi) => {
     lo = clamp(lo, 0, lastT); hi = clamp(hi, 0, lastT);
     if (hi - lo < 0.12) { const mid = (lo + hi) / 2; lo = clamp(mid - 0.06, 0, lastT); hi = clamp(lo + 0.12, 0, lastT); }
@@ -587,6 +595,7 @@ export function detectSwing(samples, { duration = null } = {}) {
       impact: { t: times[2], sample: nearestSample(S, times[2]) },
       finish: { t: times[3], sample: nearestSample(S, times[3]) }
     },
+    addressHeight: minWy,
     windows: {
       address: window(times[0] - 0.4, Math.min(backT, times[0] + 0.12)),
       top: window(times[1] - 0.35, times[1] + 0.3),
