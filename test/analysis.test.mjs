@@ -271,3 +271,24 @@ test('detectSwing: 포즈를 놓친 프레임이 섞여도 같은 구간을 찾�
   assert.equal(plan.ok, true);
   assert.ok(plan.phases.top.t > 1.8 && plan.phases.top.t < 2.3, `top=${plan.phases.top.t}`);
 });
+
+test('detectSwing: 슬로우모션에서 톱에서 1초 멈춰 있어도 어드레스를 톱 정지 구간으로 잡지 않는다', () => {
+  // 0~1s 어드레스 정지 → 1~2s 백스윙 → 2~3s 톱 정지(조용) → 3~3.3s 다운스윙 → 3.3~3.9s 팔로우스루 → 정지
+  const y = t => {
+    if (t < 1) return 0.55;
+    if (t < 2) return 0.55 - 0.25 * (t - 1);
+    if (t < 3) return 0.30;
+    if (t < 3.3) return 0.30 + 0.30 * (t - 3) / 0.3;
+    if (t < 3.9) return 0.60 - 0.30 * (t - 3.3) / 0.6;
+    return 0.30;
+  };
+  const S = synthSeries([0.1, 5.9], 0.12).map(s => ({ ...s, wy: y(s.t) }));
+  const A = pickAddressFrame(S, { endT: 2.0, minWy: 0.412 });
+  assert.ok(A.t > 0.4 && A.t < 1.1, `address=${A.t}`);
+  const plan = detectSwing(S, { duration: 6 });
+  assert.equal(plan.ok, true);
+  assert.ok(plan.phases.address.t > 0.4 && plan.phases.address.t < 1.1, `address=${plan.phases.address.t}`);
+  assert.ok(plan.phases.top.t > 1.85 && plan.phases.top.t < 2.3, `top=${plan.phases.top.t}`);
+  assert.ok(plan.phases.impact.t > 3.0 && plan.phases.impact.t < 3.5, `impact=${plan.phases.impact.t}`);
+  assert.ok(plan.phases.finish.t > 3.6, `finish=${plan.phases.finish.t}`);
+});

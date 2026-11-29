@@ -54,7 +54,7 @@
 
 - 정적 파일만 사용(GitHub Pages), 빌드 없음
 - `@mediapipe/tasks-vision@0.10.14`(CDN) + `pose_landmarker_lite` 모델 동봉
-- `analysis.js` — 관절 → 수치 → 한국어 피드백 규칙 + 스윙 4구간 자동 탐지(순수 함수, 단위 테스트 27건)
+- `analysis.js` — 관절 → 수치 → 한국어 피드백 규칙 + 스윙 4구간 자동 탐지(순수 함수, 단위 테스트 28건)
 - `sw.js` — 코드는 네트워크 우선, 이미지·모델은 캐시 우선(오프라인 실행)
 
 ```bash
