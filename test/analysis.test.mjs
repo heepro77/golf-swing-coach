@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize, compare, buildAnalysis, angFromVertical, angleAt, trajectoryStats } from '../analysis.js';
+import {
+  summarize, compare, buildAnalysis, angFromVertical, angleAt, trajectoryStats,
+  wristSpeeds, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame, detectSwing
+} from '../analysis.js';
 
 /** 33개 랜드마크 생성: 기본 직립 자세 + 덮어쓰기 */
 function pose(over = {}) {
@@ -181,4 +184,90 @@ test('buildAnalysis: 어깨 70° 회전도 진단을 막지 않는다', () => {
   const out = buildAnalysis({ phases: { address: { summary: A }, impact: { summary: C } }, view: '후면' });
   assert.notEqual(out.unreliable, true);
   assert.ok(out.rows.find(r => r.label === '어깨 기울기').hint.includes('회전'));
+});
+
+/* ------------------------------------------------------------------ */
+/* 자동 구간 탐지: 합성 스윙 시계열                                     */
+/*   0~1.2s 어드레스 정지 → ~2.05s 백스윙 톱 → ~2.35s 다운스윙(임팩트)   */
+/*   → ~2.9s 팔로우스루 후 정지 (피니시가 백스윙 톱보다 손이 높은 스윙)   */
+/* ------------------------------------------------------------------ */
+function synthWristY(t) {
+  if (t < 1.2) return 0.55;
+  if (t < 2.05) return 0.55 - 0.25 * (t - 1.2) / 0.85;
+  if (t < 2.35) return 0.30 + 0.30 * (t - 2.05) / 0.30;
+  if (t < 2.9) return 0.60 - 0.34 * (t - 2.35) / 0.55;
+  return 0.26;
+}
+const synthAt = t => ({ t, wx: 0.5 + (synthWristY(t) - 0.5) * 0.2, wy: synthWristY(t), torso: 0.2 });
+function synthSeries([from, to], step) {
+  const out = [];
+  for (let t = from; t <= to + 1e-9; t += step) out.push(synthAt(+t.toFixed(4)));
+  return out;
+}
+const coarseSwing = synthSeries([0.1, 3.88], 0.115);
+
+test('wristSpeeds: 정지 구간은 0, 내려가는 동안은 양수', () => {
+  const S = [{ t: 0, wx: 0.5, wy: 0.5 }, { t: 0.1, wx: 0.5, wy: 0.5 }, { t: 0.2, wx: 0.5, wy: 0.6 }, { t: 0.3, wx: 0.5, wy: 0.7 }];
+  const v = wristSpeeds(S);
+  assert.equal(v[0], 0);
+  assert.equal(v[1], 0);
+  assert.ok(Math.abs(v[2] - 1) < 1e-9, `v=${v[2]}`);
+  assert.ok(Math.abs(v[3] - 1) < 1e-9, `v=${v[3]}`);
+});
+
+test('pickAddressFrame: 첫 프레임이 아니라 백스윙 직전 정지 프레임을 고른다', () => {
+  const pick = pickAddressFrame(coarseSwing);
+  assert.ok(pick);
+  assert.ok(pick.t > 0.9 && pick.t < 1.25, `address=${pick.t}`);
+  assert.ok(pick.motionStartT > 1.1 && pick.motionStartT < 1.45, `motionStart=${pick.motionStartT}`);
+});
+
+test('pickAddressFrame: 영상 앞부분의 준비 동작(걸음)에 속지 않는다', () => {
+  const withStep = coarseSwing.map(s => (s.t < 0.45 ? { ...s, wy: s.wy + 0.05 * Math.sin(s.t * 25) } : s));
+  const pick = pickAddressFrame(withStep);
+  assert.ok(pick.t > 0.9 && pick.t < 1.25, `address=${pick.t}`);
+});
+
+test('pickTopFrame: 구간에서 손목이 가장 높은(방향 전환) 프레임', () => {
+  const pick = pickTopFrame(synthSeries([1.6, 2.2], 0.033));
+  assert.ok(Math.abs(pick.t - 2.05) < 0.12, `top=${pick.t}`);
+});
+
+test('pickImpactFrame: 내려가는 속도가 최대이면서 최저점 부근인 프레임', () => {
+  const pick = pickImpactFrame(synthSeries([1.9, 2.6], 0.033));
+  assert.ok(pick.t > 2.15 && pick.t < 2.45, `impact=${pick.t}`);
+});
+
+test('pickFinishFrame: 피니시가 톱보다 높아도 팔로우스루 끝 안정 지점을 고른다', () => {
+  const pick = pickFinishFrame(synthSeries([2.4, 3.6], 0.033));
+  assert.ok(pick.t > 2.7 && pick.t < 3.2, `finish=${pick.t}`);
+  assert.equal(pick.steady, true);
+});
+
+test('detectSwing: 4구간 순서와 대략적 시점 + 2단계 탐색 구간을 돌려준다', () => {
+  const plan = detectSwing(coarseSwing, { duration: 4 });
+  assert.equal(plan.ok, true);
+  const { address, top, impact, finish } = plan.phases;
+  assert.ok(address.t < top.t && top.t < impact.t && impact.t < finish.t);
+  assert.ok(address.t > 0.8 && address.t < 1.3, `address=${address.t}`);
+  assert.ok(top.t > 1.85 && top.t < 2.25, `top=${top.t}`);
+  assert.ok(impact.t > 2.1 && impact.t < 2.5, `impact=${impact.t}`);
+  assert.ok(finish.t > 2.6 && finish.t < 3.4, `finish=${finish.t}`);
+  for (const [k, [lo, hi]] of Object.entries(plan.windows)) {
+    assert.ok(hi > lo && lo >= 0 && hi <= 4, `${k} window ${lo}~${hi}`);
+  }
+});
+
+test('detectSwing: 짧은 영상·정지 영상·포즈 미검출 프레임은 안전하게 실패한다', () => {
+  assert.equal(detectSwing([{ t: 0.1, wy: 0.5 }], { duration: 4 }).reason, 'too-few');
+  assert.equal(detectSwing([], {}).ok, false);
+  const still = coarseSwing.map(s => ({ ...s, wy: 0.5 }));
+  assert.equal(detectSwing(still, { duration: 4 }).reason, 'no-motion');
+});
+
+test('detectSwing: 포즈를 놓친 프레임이 섞여도 같은 구간을 찾는다', () => {
+  const gappy = coarseSwing.filter((_, i) => i % 7 !== 3);
+  const plan = detectSwing(gappy, { duration: 4 });
+  assert.equal(plan.ok, true);
+  assert.ok(plan.phases.top.t > 1.8 && plan.phases.top.t < 2.3, `top=${plan.phases.top.t}`);
 });

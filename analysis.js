@@ -350,3 +350,248 @@ export function trajectoryStats(points, A) {
     count: points.length
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 스윙 구간 자동 탐지                                                  */
+/*   입력: 손목 시계열 샘플 [{ t, wx, wy }] (x/y 0~1 정규화, y는 아래로) */
+/*   1단계에서 성긴 샘플로 후보를 잡고, 2단계에서 잘라 낸 구간을         */
+/*   같은 함수(pick*)로 다시 판정하는 식으로 쓴다. 순수 함수라 테스트 가능 */
+/* ------------------------------------------------------------------ */
+const num = v => typeof v === 'number' && Number.isFinite(v);
+const SAMPLE_GAP = 0.005; // 같은 프레임을 두 번 세지 않기 위한 최소 간격
+
+/** 시계열 정리: 시간 오름차순·중복 제거·영상 길이로 클램프 */
+function tidySeries(samples, duration = null) {
+  const arr = (Array.isArray(samples) ? samples : [])
+    .filter(s => s && num(s.t) && num(s.wy))
+    .map(s => ({ ...s, wx: num(s.wx) ? s.wx : 0 }))
+    .sort((a, b) => a.t - b.t);
+  const out = [];
+  for (const s of arr) {
+    const t = duration ? clamp(s.t, 0, duration) : s.t;
+    const prev = out[out.length - 1];
+    if (prev && t - prev.t < SAMPLE_GAP) continue;
+    out.push({ ...s, t });
+  }
+  return out;
+}
+
+/** 이동 평균(경계에서는 줄어든 창). 잡음이 큰 프레임 단위 좌표를 부드럽게 */
+function movingAvg(values, radius = 1) {
+  return values.map((_, i) => {
+    let sum = 0, n = 0;
+    for (let j = i - radius; j <= i + radius; j++) {
+      if (j >= 0 && j < values.length) { sum += values[j]; n++; }
+    }
+    return sum / Math.max(n, 1);
+  });
+}
+
+/** 연속 샘플 사이의 손목 이동 속도(영상 높이 1 기준 단위/초). 첫 샘플은 0 */
+export function wristSpeeds(samples) {
+  const S = Array.isArray(samples) ? samples : [];
+  const out = S.map(() => 0);
+  for (let i = 1; i < S.length; i++) {
+    const dt = S[i].t - S[i - 1].t;
+    if (!(dt > 0)) continue;
+    const dx = (num(S[i].wx) ? S[i].wx : S[i - 1].wx) - S[i - 1].wx;
+    const dy = S[i].wy - S[i - 1].wy;
+    out[i] = Math.hypot(dx, dy) / dt;
+  }
+  return out;
+}
+
+function seriesInfo(samples, duration = null) {
+  const S = tidySeries(samples, duration);
+  const v = movingAvg(wristSpeeds(S), 1);
+  const peak = S.length ? Math.max(...v) : 0;
+  return { S, v, peak };
+}
+
+/** 손목이 아래로(내려가는 방향) 움직이는 속도. + = 다운스윙 */
+function downVelocities(S) {
+  const vy = S.map((s, i) => {
+    if (!i) return 0;
+    const dt = s.t - S[i - 1].t;
+    return dt > 0 ? (s.wy - S[i - 1].wy) / dt : 0;
+  });
+  return movingAvg(vy, 1);
+}
+
+/**
+ * 어드레스: 백스윙이 본격적으로 시작되기 직전, 가장 오래 안정적으로 멈춰 있던 프레임.
+ * 첫 프레임을 무조건 쓰지 않는다(영상 앞부분에 준비 동작·걸음이 섞여도 OK).
+ */
+export function pickAddressFrame(samples, { endT = Infinity, quietWindow = 0.18 } = {}) {
+  const { S, v, peak } = seriesInfo(samples);
+  const list = S.filter(s => s.t <= endT + 1e-6);
+  if (list.length < 2) return null;
+  const vv = v.slice(0, list.length);
+  // 백스윙 시작으로 볼 만한 속도 — 슬로우모션(속도가 작게 보임)에서도 잡히도록 peak에 비례
+  const thr = Math.max(peak * 0.22, Math.min(0.18, peak * 0.4));
+  const moving = Math.max(...vv);
+  // 영상 앞부분의 준비 동작·걸음과 실제 백스윙을 구분하기 위해,
+  // 가장 빠른 순간(다운스윙)에서 거꾸로 되짚어 '움직임이 시작된 지점'을 찾는다.
+  let bound = list.length - 1;                    // 어드레스 후보의 마지막 인덱스
+  let motionT = list[list.length - 1].t;
+  if (moving > thr * 0.5) {
+    let start = vv.indexOf(moving);
+    while (start > 0 && vv[start - 1] > thr * 0.5) start--;
+    bound = Math.max(0, start - 1);
+    motionT = list[start].t;
+  }
+  // 각 프레임 주변(±quietWindow초)의 평균 속도 = 그 시점이 얼마나 조용했는지
+  const local = list.map(s => {
+    let sum = 0, n = 0;
+    for (let j = 0; j < list.length; j++) {
+      if (Math.abs(list[j].t - s.t) <= quietWindow) { sum += vv[j]; n++; }
+    }
+    return sum / Math.max(n, 1);
+  });
+  let calmest = 0;
+  for (let i = 1; i <= bound; i++) if (local[i] < local[calmest]) calmest = i;
+  const minLocal = local[calmest];
+  // 비슷하게 조용한 프레임 중 백스윙에 가장 가까운(늦은) 것을 고른다
+  let chosen = calmest;
+  for (let i = bound; i >= 0; i--) {
+    if (local[i] <= minLocal * 1.25 + 0.02) { chosen = i; break; }
+  }
+  return {
+    i: chosen, t: list[chosen].t, sample: list[chosen],
+    motionStartT: motionT,   // 백스윙이 시작되는 시점
+    peak, quiet: minLocal
+  };
+}
+
+/** 백스윙 톱: 주어진 구간에서 손목이 가장 높은(y 최소) = 상승 후 방향 전환점 */
+export function pickTopFrame(samples, { afterT = -Infinity, beforeT = Infinity } = {}) {
+  const S = tidySeries(samples).filter(s => s.t >= afterT - 1e-6 && s.t <= beforeT + 1e-6);
+  if (!S.length) return null;
+  const y = movingAvg(S.map(s => s.wy), 1);
+  let best = 0;
+  for (let i = 1; i < S.length; i++) if (y[i] < y[best] - 1e-6) best = i;
+  return { i: best, t: S[best].t, sample: S[best] };
+}
+
+/** 임팩트: 톱 이후 손목이 내려가는 속도가 최대이면서 최저점 부근인 프레임 */
+export function pickImpactFrame(samples, { afterT = -Infinity, beforeT = Infinity } = {}) {
+  const S = tidySeries(samples).filter(s => s.t >= afterT - 1e-6 && s.t <= beforeT + 1e-6);
+  if (!S.length) return null;
+  if (S.length === 1) return { i: 0, t: S[0].t, sample: S[0] };
+  const smVy = downVelocities(S);
+  const vmax = Math.max(...smVy);
+  const ys = S.map(s => s.wy);
+  const lowY = Math.max(...ys); // 손목 최저점
+  if (!(vmax > 0.02)) {
+    const i = ys.indexOf(lowY);
+    return { i, t: S[i].t, sample: S[i], fallback: true };
+  }
+  let best = -1;
+  for (let i = 0; i < S.length; i++) {
+    if (smVy[i] < vmax * 0.9) continue;
+    if (best < 0) { best = i; continue; }
+    const d = Math.abs(ys[i] - lowY), db = Math.abs(ys[best] - lowY);
+    if (d < db - 1e-9) best = i;            // 속도 최대 근처에서 더 낮은(최저점에 가까운) 쪽
+    else if (Math.abs(d - db) <= 1e-9 && S[i].t < S[best].t) best = i;
+  }
+  if (best < 0) best = smVy.indexOf(vmax);
+  return { i: best, t: S[best].t, sample: S[best], peakVy: smVy[best] };
+}
+
+/** 피니시: 임팩트 이후 손목이 높은 위치에서 멈추거나 안정화되는 프레임 */
+export function pickFinishFrame(samples, { afterT = -Infinity, beforeT = Infinity, stableWindow = 0.2 } = {}) {
+  const S = tidySeries(samples).filter(s => s.t >= afterT - 1e-6 && s.t <= beforeT + 1e-6);
+  if (!S.length) return null;
+  if (S.length === 1) return { i: 0, t: S[0].t, sample: S[0], steady: true };
+  const v = movingAvg(wristSpeeds(S), 1);
+  const ys = S.map(s => s.wy);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const band = Math.max((maxY - minY) * 0.3, 0.015); // 팔로우스루 상단 근처
+  const high = [];
+  for (let i = 0; i < S.length; i++) if (ys[i] <= minY + band) high.push(i);
+  const thr = Math.max(Math.max(...v) * 0.16, Math.min(0.18, Math.max(...v) * 0.35));
+  // 손목이 높은 구간 중, 그 뒤로 움직임이 잦아드는 첫 프레임
+  for (const i of high) {
+    let sum = 0, n = 0;
+    for (let j = i + 1; j < S.length; j++) {
+      if (S[j].t - S[i].t > stableWindow) break;
+      sum += v[j]; n++;
+    }
+    if (n >= 2 && sum / n <= thr) return { i, t: S[i].t, sample: S[i], steady: true };
+  }
+  // 영상이 다 돌아도 멈추지 않았으면 가장 높은 곳을 피니시로 본다
+  let best = 0;
+  for (let i = 1; i < S.length; i++) if (ys[i] < ys[best] - 1e-6) best = i;
+  return { i: best, t: S[best].t, sample: S[best], steady: false };
+}
+
+const nearestSample = (S, t) => {
+  let best = S[0];
+  for (const s of S) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
+  return best;
+};
+
+/**
+ * 1단계 샘플(영상 전체 훑기)로 4구간 후보 시점과 2단계 정밀 탐색 구간을 계산.
+ * 반환: { ok, reason?, motion, phases: { address|top|impact|finish: { t, sample } }, windows }
+ */
+export function detectSwing(samples, { duration = null } = {}) {
+  const { S, peak } = seriesInfo(samples, duration);
+  if (S.length < 5) return { ok: false, reason: 'too-few', phases: null, windows: null };
+  const ys = S.map(s => s.wy);
+  const range = Math.max(...ys) - Math.min(...ys);
+  if (!(peak > 0.15) || range < 0.05) {
+    return { ok: false, reason: 'no-motion', motion: { peak, range }, phases: null, windows: null };
+  }
+  const lastT = duration || S[S.length - 1].t;
+  const A = pickAddressFrame(S);
+  if (!A) return { ok: false, reason: 'too-few', phases: null, windows: null };
+  const backT = clamp(A.motionStartT, A.t + 0.03, lastT);
+
+  // 다운스윙(손목이 가장 빠르게 내려가는 지점)을 톱 탐색의 상한으로 쓴다.
+  // 피니시가 백스윙 톱보다 손이 높은 스윙도 많아, 전체 최고점을 톱으로 보면 틀린다.
+  const dv = downVelocities(S);
+  let downIdx = 0;
+  for (let i = 1; i < dv.length; i++) if (dv[i] > dv[downIdx]) downIdx = i;
+  const downT = S[downIdx].t;
+  const topPick = (downT > backT + 0.03 ? pickTopFrame(S, { afterT: backT, beforeT: downT }) : null)
+    || pickTopFrame(S, { afterT: backT });
+  const topT = topPick ? topPick.t : clamp(A.t + (lastT - A.t) * 0.35, A.t + 0.05, lastT);
+  const impactPick = pickImpactFrame(S, { afterT: topT + 0.03, beforeT: lastT });
+  const impactT = impactPick ? impactPick.t : clamp(topT + (lastT - topT) * 0.25, topT + 0.02, lastT);
+  const finishPick = pickFinishFrame(S, { afterT: impactT + 0.03, beforeT: lastT });
+  let finishT = finishPick ? finishPick.t : lastT;
+
+  // 시간 순서 보장: address < top < impact < finish (최소 간격 유지)
+  const gap = 0.02;
+  const times = [A.t, topT, impactT, finishT];
+  for (let i = 1; i < times.length; i++) {
+    if (!(times[i] > times[i - 1] + gap)) times[i] = Math.min(lastT, times[i - 1] + gap);
+  }
+  for (let i = times.length - 2; i >= 0; i--) {
+    if (!(times[i + 1] > times[i] + gap)) times[i] = Math.max(0, times[i + 1] - gap);
+  }
+
+  const window = (lo, hi) => {
+    lo = clamp(lo, 0, lastT); hi = clamp(hi, 0, lastT);
+    if (hi - lo < 0.12) { const mid = (lo + hi) / 2; lo = clamp(mid - 0.06, 0, lastT); hi = clamp(lo + 0.12, 0, lastT); }
+    return [lo, hi];
+  };
+
+  return {
+    ok: true,
+    motion: { peak: +peak.toFixed(3), range: +range.toFixed(3) },
+    phases: {
+      address: { t: times[0], sample: nearestSample(S, times[0]) },
+      top: { t: times[1], sample: nearestSample(S, times[1]) },
+      impact: { t: times[2], sample: nearestSample(S, times[2]) },
+      finish: { t: times[3], sample: nearestSample(S, times[3]) }
+    },
+    windows: {
+      address: window(times[0] - 0.4, Math.min(backT, times[0] + 0.12)),
+      top: window(times[1] - 0.35, times[1] + 0.3),
+      impact: window(times[2] - 0.4, times[2] + 0.35),
+      finish: window(times[3] - 0.5, times[3] + 0.6)
+    }
+  };
+}

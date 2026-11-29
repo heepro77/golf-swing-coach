@@ -2,7 +2,10 @@
  * app.js — 골프 스윙 체크 PWA
  * 영상 선택 → 프레임 이동 → MediaPipe Pose Landmarker 분석 → 4구간 캡처 → 수치·피드백 → localStorage 기록/비교
  */
-import { summarize, compare, buildAnalysis, trajectoryStats } from './analysis.js?v=7';
+import {
+  summarize, compare, buildAnalysis, trajectoryStats,
+  detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame
+} from './analysis.js?v=11';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -47,6 +50,8 @@ const state = {
   lastDetectTs: 0,
   detectMs: 0,
   recordId: null,
+  autoRun: false,
+  autoTriedUrl: null,
   cmpSel: [],
   compareMode: false,
   detailId: null
@@ -137,6 +142,8 @@ async function initPose() {
     }
     poseReady = true;
     setStatus('AI 준비 완료 · 영상을 올려 주세요', 'ok');
+    // 모델보다 영상을 먼저 올린 경우: 모델이 준비된 지금 이어서 자동 추정
+    maybeAutoPhases();
   } catch (err) {
     console.error(err);
     poseError = err;
@@ -240,7 +247,11 @@ video.addEventListener('loadedmetadata', () => {
   renderPhases();
 });
 
-video.addEventListener('loadeddata', () => { sizeCanvases(); });
+video.addEventListener('loadeddata', () => {
+  sizeCanvases();
+  // 영상이 준비됐고 AI 모델도 준비됐으면 사용자가 누르지 않아도 자동으로 4구간을 잡는다
+  maybeAutoPhases();
+});
 video.addEventListener('error', () => {
   const code = video.error && video.error.code;
   $('#stageMsg').classList.remove('hidden');
@@ -695,80 +706,176 @@ function roundLm(lm) {
   }));
 }
 
-async function autoPhases() {
-  if (!state.duration || !poseReady) { toast('영상을 먼저 불러와 주세요.'); return; }
-  stopPlayback();
-  busy(true, '스윙 구간을 자동으로 찾는 중…');
+/* ------------------------------------------------------------------ */
+/* 자동 구간 탐지 — 1단계(전체 훑기) → 2단계(정밀 재탐색)               */
+/* ------------------------------------------------------------------ */
+const AUTO = {
+  coarseW: 400,     // 1단계 분석 해상도
+  fineW: 480,       // 2단계 분석 해상도
+  coarseStep: 0.1,  // 1단계 샘플 간격(초)
+  fineMax: 30,      // 구간당 2단계 최대 프레임 수
+  minGap: 0.03      // 구간 사이 최소 간격(초)
+};
+
+/** 한 시점에서 포즈를 읽어 시계열 샘플로 만든다. 포즈를 못 찾으면 null */
+async function grabPose(t, maxW = AUTO.coarseW) {
+  await seekTo(t);
+  const lm = await detectCurrent(maxW);
+  if (!lm) return null;
+  const s = summarize(lm);
+  if (!s || !(s.confidence >= 0.35)) return null;
+  return { t, lm, s, wx: s.wrist.x, wy: s.wrist.y, torso: s.torso };
+}
+
+/** 1단계: 영상 전체를 훑어 손목 좌표(x, y)와 속도를 모은다 */
+async function coarseScan(dur, setText) {
+  const t0 = Math.min(0.1, dur * 0.03);
+  const t1 = Math.max(t0 + 0.1, dur * 0.97);
+  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep), 18, 40);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    setText(`1단계 · 전체 훑기 ${i + 1} / ${n}`);
+    const sm = await grabPose(t0 + (t1 - t0) * i / (n - 1), AUTO.coarseW);
+    if (sm) out.push(sm);
+    if (i % 5 === 4) await nextFrame();
+  }
+  return out;
+}
+
+/** 2단계: 후보 구간을 프레임 간격(약 1fps 간격의 1/30초)으로 촘촘히 다시 훑는다 */
+async function fineScan(win, label, setText) {
+  const [lo, hi] = win;
+  if (!(hi > lo)) return [];
+  const step = clamp(1 / (state.fps || 30), 0.025, 0.045);
+  const n = clamp(Math.round((hi - lo) / step) + 1, 3, AUTO.fineMax);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    setText(`2단계 · ${label} 정밀 탐색 ${i + 1} / ${n}`);
+    const sm = await grabPose(lo + (hi - lo) * i / (n - 1), AUTO.fineW);
+    if (sm) out.push(sm);
+    if (i % 5 === 4) await nextFrame();
+  }
+  return out;
+}
+
+/** 자동 추정: 영상만 있으면 어드레스·백스윙 톱·임팩트·피니시를 스스로 잡는다 */
+async function autoPhases({ auto = false } = {}) {
+  if (state.autoRun) return;
+  if (!state.duration || !poseReady) {
+    if (!auto) toast('영상을 먼저 불러와 주세요.');
+    return;
+  }
+  if (state.duration < 0.6) {
+    toast('영상이 너무 짧습니다. 스윙 전체가 담긴 영상을 올려 주세요.', 3000);
+    return;
+  }
+  state.autoRun = true;
   const wasPos = video.currentTime;
   const dur = state.duration;
-  const t0 = Math.min(0.12, dur * 0.04);
-  const t1 = dur * 0.98;
-  const N = 16;
-  const samples = [];
+  stopPlayback();
+  const setText = t => { $('#busyText').textContent = t; };
+  busy(true, '스윙 구간을 자동으로 찾는 중…');
   try {
-    for (let i = 0; i < N; i++) {
-      const t = t0 + (t1 - t0) * i / (N - 1);
-      $('#busyText').textContent = `스윙 구간 자동 추정 ${i + 1} / ${N}`;
-      await seekTo(t);
-      const lm = await detectCurrent(480);
-      const sm = lm ? summarize(lm) : null;
-      if (sm && sm.confidence > 0.35) samples.push({ t, lm, s: sm, wy: (lm[15].y + lm[16].y) / 2 });
-    }
-    if (samples.length < 5) {
+    /* 1단계 — 영상 전체 훑기 */
+    const coarse = await coarseScan(dur, setText);
+    if (coarse.length < 5) {
       toast('몸을 충분히 찾지 못했습니다. 전신이 나오게 다시 찍어 주세요.', 3200);
+      await seekTo(wasPos);
       return;
     }
-    // 어드레스: 첫 샘플(스윙 전 정지 구간)이 가장 안정적
-    const address = samples[0];
-    // 다운스윙 = 손이 가장 빠르게 내려가는 구간(vy 최대)
-    let down = null;
-    for (let i = 1; i < samples.length; i++) {
-      const dt = samples[i].t - samples[i - 1].t;
-      if (dt <= 0) continue;
-      const vy = (samples[i].wy - samples[i - 1].wy) / dt;
-      if (!down || vy > down.vy) down = { i, vy };
-    }
-    let top, impact, finish;
-    if (down && down.vy > 0.05) {
-      impact = samples[down.i];
-      const before = samples.slice(0, down.i);
-      top = before.length ? before.reduce((a, b) => (b.wy < a.wy ? b : a), before[0]) : address;
-      const after = samples.filter(s => s.t >= impact.t && s.t <= Math.min(impact.t + 1.8, dur));
-      finish = after.length ? after.reduce((a, b) => (b.wy < a.wy ? b : a), after[after.length - 1]) : samples[samples.length - 1];
-      if (finish.t <= impact.t) finish = samples[samples.length - 1];
-    } else {
-      // 손이 내려가는 구간이 뚜렷하지 않으면 손 높이 기준으로 추정
-      const upTo = samples.filter(s => s.t > address.t && s.t <= dur * 0.6);
-      if (!upTo.length) { toast('스윙 구간을 찾지 못했습니다. 직접 캡처해 주세요.', 2800); return; }
-      top = upTo.reduce((a, b) => (b.wy < a.wy ? b : a), upTo[0]);
-      const impactWin = samples.filter(s => s.t > top.t && s.t <= Math.min(top.t + 1.2, dur * 0.9));
-      impact = impactWin.length ? impactWin.reduce((a, b) => (b.wy > a.wy ? b : a), impactWin[0]) : samples[samples.indexOf(top) + 1] || top;
-      const finWin = samples.filter(s => s.t > impact.t + 0.07 && s.t <= Math.min(impact.t + 2.2, dur * 0.99));
-      finish = finWin.length ? finWin.reduce((a, b) => (b.wy < a.wy ? b : a), finWin[finWin.length - 1]) : samples[samples.length - 1];
+    const plan = detectSwing(coarse, { duration: dur });
+    if (!plan.ok) {
+      toast(plan.reason === 'no-motion'
+        ? '스윙 동작을 찾지 못했습니다. 구간을 직접 잡아 주세요.'
+        : '몸을 충분히 찾지 못했습니다. 전신이 나오게 다시 찍어 주세요.', 3200);
+      await seekTo(wasPos);
+      return;
     }
 
-    for (const [key, sm] of [['address', address], ['top', top], ['impact', impact], ['finish', finish]]) {
-      await seekTo(sm.t);
-      await waitSeeked();
-      state.phases[key] = { t: sm.t, thumb: makeThumb(sm.t), lm: roundLm(sm.lm), summary: sm.s };
+    /* 2단계 — 후보 구간 정밀 재탐색 */
+    const fine = {
+      address: await fineScan(plan.windows.address, '어드레스', setText),
+      top: await fineScan(plan.windows.top, '백스윙 톱', setText),
+      impact: await fineScan(plan.windows.impact, '임팩트', setText),
+      finish: await fineScan(plan.windows.finish, '피니시', setText)
+    };
+    const pick = {
+      address: pickAddressFrame(fine.address) || plan.phases.address,
+      top: pickTopFrame(fine.top) || plan.phases.top,
+      impact: pickImpactFrame(fine.impact) || plan.phases.impact,
+      finish: pickFinishFrame(fine.finish) || plan.phases.finish
+    };
+
+    /* 구간 순서 보정 (address < top < impact < finish) */
+    const order = ['address', 'top', 'impact', 'finish'];
+    const times = order.map(k => clamp(pick[k].t, 0, Math.max(0, dur - 0.02)));
+    for (let i = 1; i < times.length; i++) {
+      if (!(times[i] > times[i - 1] + AUTO.minGap)) times[i] = Math.min(dur - 0.02, times[i - 1] + AUTO.minGap);
     }
+    for (let i = times.length - 2; i >= 0; i--) {
+      if (!(times[i + 1] > times[i] + AUTO.minGap)) times[i] = Math.max(0, times[i + 1] - AUTO.minGap);
+    }
+
+    /* 확정된 4구간에서 자세 요약 + 썸네일 */
+    setText('4구간 캡처 중…');
+    for (let i = 0; i < order.length; i++) {
+      const key = order[i];
+      const t = times[i];
+      const src = Math.abs(pick[key].t - t) < 0.002 ? pick[key].sample : null;
+      await seekTo(t);
+      await waitSeeked();
+      let lm = src && src.lm ? src.lm : null;
+      let summary = src && src.s ? src.s : null;
+      if (!lm) {
+        const got = await grabPose(t, 640);
+        if (got) { lm = got.lm; summary = got.s; }
+      }
+      if (!lm) continue;
+      state.phases[key] = { t, thumb: makeThumb(t), lm: roundLm(lm), summary };
+    }
+    if (!state.phases.address || !state.phases.impact) {
+      toast('자동 추정에 실패했습니다. 직접 캡처해 주세요.', 3000);
+      await seekTo(wasPos);
+      return;
+    }
+
     state.traces = { wrist: [], head: [] };
     renderPhases();
     renderAnalysis();
-    await seekTo(impact.t);
-    state.lm = impact.lm;
+
+    /* 잡은 구간 중 임팩트(없으면 톱)에서 멈춰 결과를 보여 준다 */
+    const spot = state.phases.impact || state.phases.top || state.phases.address;
+    await seekTo(spot.t);
+    await waitSeeked();
+    state.lm = spot.lm;
+    state.lmTime = spot.t;
     renderOverlay();
+
     const a = currentAnalysis();
     toast(a.unreliable
       ? '자동 추정 결과가 스윙 구간과 맞지 않습니다. 구간을 직접 잡아 주세요.'
-      : '4구간을 자동으로 잡았습니다. 틀린 곳은 다시 캡처하세요.', 3200);
+      : '4구간을 자동으로 잡았습니다. 틀린 곳은 눌러서 다시 캡처하세요.', 3200);
+    if (auto) {
+      const card = $('#analysisCard');
+      if (card) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 280);
+    }
   } catch (e) {
     console.error(e);
     toast('자동 추정에 실패했습니다. 직접 캡처해 주세요.');
+    try { await seekTo(wasPos); } catch {}
   } finally {
-    await seekTo(wasPos);
+    state.autoRun = false;
     busy(false);
   }
+}
+
+/** 영상이 준비되고 AI 모델도 준비됐으면 영상당 한 번 자동 추정 */
+async function maybeAutoPhases() {
+  if (!poseReady || !state.file || !state.duration) return;
+  if (state.autoRun || state.phases.address) return;
+  if (state.autoTriedUrl === state.url) return;
+  state.autoTriedUrl = state.url;
+  await autoPhases({ auto: true });
 }
 
 function renderPhases() {
@@ -1095,7 +1202,7 @@ $$('.drawtools button').forEach(b => b.onclick = () => {
 });
 
 $$('.phase').forEach(b => b.onclick = () => capturePhase(b.dataset.phase));
-$('#btnAutoPhase').onclick = autoPhases;
+$('#btnAutoPhase').onclick = () => autoPhases();
 $('#btnSave').onclick = saveRecord;
 $('#btnSaveTop').onclick = saveRecord;
 
