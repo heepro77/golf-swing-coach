@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   summarize, compare, buildAnalysis, angFromVertical, angleAt, trajectoryStats,
-  wristSpeeds, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame, detectSwing
+  wristSpeeds, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame, detectSwing,
+  gaugeRows, trendSeries
 } from '../analysis.js';
 
 /** 33개 랜드마크 생성: 기본 직립 자세 + 덮어쓰기 */
@@ -291,4 +292,134 @@ test('detectSwing: 슬로우모션에서 톱에서 1초 멈춰 있어도 어드�
   assert.ok(plan.phases.top.t > 1.85 && plan.phases.top.t < 2.3, `top=${plan.phases.top.t}`);
   assert.ok(plan.phases.impact.t > 3.0 && plan.phases.impact.t < 3.5, `impact=${plan.phases.impact.t}`);
   assert.ok(plan.phases.finish.t > 3.6, `finish=${plan.phases.finish.t}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* 임팩트 = 손목 최저점 (다운스윙 중간의 최대 하강 속도가 아니다)       */
+/*   0~0.8 어드레스 · 1.4 톱(0.30) · 1.75 임팩트(0.60, 손이 가장 낮음) */
+/*   다운스윙은 빠르게 시작해 임팩트에서 느려진다(실제 스윙과 같은 형태) */
+/* ------------------------------------------------------------------ */
+function decelWristY(t) {
+  if (t < 0.8) return 0.55;
+  if (t < 1.4) return 0.55 - 0.25 * (t - 0.8) / 0.6;
+  if (t < 1.75) { const u = (t - 1.4) / 0.35; return 0.30 + 0.30 * Math.sin(u * Math.PI / 2); }
+  if (t < 2.4) return 0.60 - 0.34 * (t - 1.75) / 0.65;
+  return 0.26;
+}
+const decelAt = t => ({ t, wx: 0.5 + (decelWristY(t) - 0.5) * 0.15, wy: decelWristY(t), torso: 0.2 });
+function decelSeries([from, to], step) {
+  const out = [];
+  for (let t = from; t <= to + 1e-9; t += step) out.push(decelAt(+t.toFixed(4)));
+  return out;
+}
+
+test('pickImpactFrame: 하강 속도 최대(다운스윙 중간)가 아니라 손목 최저점(임팩트)을 고른다', () => {
+  const pick = pickImpactFrame(decelSeries([1.35, 2.1], 0.033));
+  assert.ok(pick);
+  assert.ok(Math.abs(pick.t - 1.75) < 0.08, `impact=${pick.t} (기대 1.75)`);
+  assert.ok(pick.lowNorm > 0.9, `lowNorm=${pick.lowNorm}`);
+});
+
+test('pickImpactFrame: 다운스윙 시작(최대 하강 속도 지점)보다 임팩트가 늦다', () => {
+  const S = decelSeries([1.4, 1.9], 0.02);
+  const pick = pickImpactFrame(S);
+  const speedPeakT = (() => {
+    const v = wristSpeeds(S);
+    let i = 0;
+    for (let k = 1; k < v.length; k++) if (v[k] > v[i]) i = k;
+    return S[i].t;
+  })();
+  assert.ok(pick.t > speedPeakT + 0.15, `impact=${pick.t}, speedPeak=${speedPeakT}`);
+});
+
+test('detectSwing: 실제 스윙 형태에서 임팩트가 최저점 부근(1.75s)으로 잡힌다', () => {
+  const plan = detectSwing(decelSeries([0.1, 3.2], 0.1), { duration: 3.4 });
+  assert.equal(plan.ok, true);
+  assert.ok(Math.abs(plan.phases.impact.t - 1.75) < 0.1, `impact=${plan.phases.impact.t}`);
+  assert.ok(plan.phases.top.t > 1.25 && plan.phases.top.t < 1.5, `top=${plan.phases.top.t}`);
+  assert.ok(plan.phases.address.t > 0.3 && plan.phases.address.t < 0.85, `address=${plan.phases.address.t}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* 웨글 + 연습(빈) 스윙 + 본 스윙: 가장 큰 스윙을 골라야 한다          */
+/* ------------------------------------------------------------------ */
+function multiSwingY(t) {
+  if (t < 1.0) return 0.55 + 0.02 * Math.sin(t * 18);        // 웨글
+  if (t < 1.15) return 0.55;                                  // 어드레스
+  if (t < 1.75) return 0.55 - 0.13 * (t - 1.15) / 0.6;        // 연습 하프 백스윙
+  if (t < 1.95) return 0.42 + 0.13 * (t - 1.75) / 0.2;        // 연습 다운스윙
+  if (t < 2.25) return 0.55 - 0.10 * (t - 1.95) / 0.3;        // 연습 팔로우
+  if (t < 2.5) return 0.55;                                   // 다시 어드레스
+  if (t < 3.3) return 0.55 - 0.35 * (t - 2.5) / 0.8;          // 본 백스윙
+  if (t < 3.6) return 0.20 + 0.42 * (t - 3.3) / 0.3;          // 본 다운스윙(임팩트 3.6)
+  if (t < 4.25) return 0.62 - 0.46 * (t - 3.6) / 0.65;        // 본 팔로우
+  return 0.16;                                                // 피니시 정지
+}
+const multiAt = t => ({ t, wx: 0.5 + (multiSwingY(t) - 0.5) * 0.12, wy: multiSwingY(t), torso: 0.2 });
+function multiSeries([from, to], step) {
+  const out = [];
+  for (let t = from; t <= to + 1e-9; t += step) out.push(multiAt(+t.toFixed(4)));
+  return out;
+}
+
+test('detectSwing: 앞부분 웨글·연습 스윙이 아니라 가장 큰 본 스윙을 잡는다', () => {
+  const plan = detectSwing(multiSeries([0.1, 4.9], 0.1), { duration: 5 });
+  assert.equal(plan.ok, true);
+  assert.ok(plan.phases.address.t > 2.15 && plan.phases.address.t < 2.65, `address=${plan.phases.address.t}`);
+  assert.ok(plan.phases.top.t > 3.1 && plan.phases.top.t < 3.45, `top=${plan.phases.top.t}`);
+  assert.ok(plan.phases.impact.t > 3.45 && plan.phases.impact.t < 3.75, `impact=${plan.phases.impact.t}`);
+  assert.ok(plan.phases.finish.t > 3.9, `finish=${plan.phases.finish.t}`);
+});
+
+test('detectSwing: 웨글이 세게 흔들려도(빠르지만 작은 동작) 본 스윙을 고른다', () => {
+  const S = multiSeries([0.1, 4.9], 0.1).map(s => (s.t < 1.0 ? { ...s, wy: 0.55 + 0.05 * Math.sin(s.t * 26) } : s));
+  const plan = detectSwing(S, { duration: 5 });
+  assert.ok(plan.phases.impact.t > 3.4, `impact=${plan.phases.impact.t}`);
+  assert.ok(plan.phases.address.t > 2.0, `address=${plan.phases.address.t}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* 2단계 정밀 탐색 구간: 좁고, 실제 임팩트를 반드시 포함               */
+/* ------------------------------------------------------------------ */
+test('detectSwing: 1단계가 성겨도(0.1초 샘플) 임팩트 탐색 구간이 실제 임팩트를 포함한다', () => {
+  const plan = detectSwing(decelSeries([0.1, 3.2], 0.1), { duration: 3.4 });
+  const [lo, hi] = plan.windows.impact;
+  assert.ok(lo <= 1.75 && hi >= 1.75, `window ${lo}~${hi}`);
+  assert.ok(hi - lo <= 0.95, `window 폭 ${hi - lo}`);
+  assert.ok(plan.windows.top[1] - plan.windows.top[0] <= 0.9);
+});
+
+/* ------------------------------------------------------------------ */
+/* 그래프용 요약: 게이지 · 4구간 추이                                   */
+/* ------------------------------------------------------------------ */
+test('gaugeRows: 항목별 값·단계·축 최대값을 돌려준다(임팩트 없으면 빈 배열)', () => {
+  const A = summarize(pose());
+  const C = summarize(pose({ 0: p => ({ x: p.x, y: p.y - 0.026 }), 7: p => ({ x: p.x, y: p.y - 0.026 }), 8: p => ({ x: p.x, y: p.y - 0.026 }) }));
+  const rows = gaugeRows({ address: { summary: A }, impact: { summary: C } });
+  assert.equal(rows.length, 6);
+  const head = rows.find(r => r.key === 'headUp');
+  assert.ok(head && head.level === 'bad', JSON.stringify(head));
+  assert.ok(head.max > head.warn && head.warn > head.ok);
+  assert.ok(rows.every(r => ['ok', 'warn', 'bad'].includes(r.level)));
+  assert.deepEqual(gaugeRows({ address: { summary: A } }), []);
+});
+
+test('gaugeRows: 회전으로 어깨·골반을 판단할 수 없으면 unknown으로 표시한다', () => {
+  const A = baseSummary({ pelvis: 150 });
+  const C = baseSummary({ pelvis: 9 });
+  const rows = gaugeRows({ address: { summary: A }, impact: { summary: C } });
+  const pel = rows.find(r => r.key === 'pelvisDelta');
+  assert.equal(pel.unknown, true);
+  assert.equal(pel.level, 'warn');
+});
+
+test('trendSeries: 어드레스 기준 4구간 척추각·머리 높이 추이를 만든다', () => {
+  const A = summarize(pose());
+  const high = summarize(pose({ 0: p => ({ x: p.x, y: p.y - 0.02 }), 7: p => ({ x: p.x, y: p.y - 0.02 }), 8: p => ({ x: p.x, y: p.y - 0.02 }) }));
+  const pts = trendSeries({ address: { t: 1, summary: A }, top: { t: 2, summary: high }, impact: { t: 3, summary: A } });
+  assert.equal(pts.length, 3);
+  assert.deepEqual(pts.map(p => p.key), ['address', 'top', 'impact']);
+  assert.ok(Math.abs(pts[0].headUp) < 0.01);
+  assert.ok(Math.abs(pts[1].headUp - 10) < 0.6, `headUp=${pts[1].headUp}`);
+  assert.ok(pts.every(p => p.spine >= 0));
 });

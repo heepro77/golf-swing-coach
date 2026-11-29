@@ -4,8 +4,9 @@
  */
 import {
   summarize, compare, buildAnalysis, trajectoryStats,
-  detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame
-} from './analysis.js?v=12';
+  detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame,
+  wristSpeeds, gaugeRows, trendSeries
+} from './analysis.js?v=13';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -37,6 +38,7 @@ const state = {
   lm: null,
   lmTime: -1,
   phases: {},
+  series: [],           // 자동 추정에서 읽은 손목 시계열 [{t, wx, wy}] — 리듬 그래프용
   traces: { wrist: [], head: [] },
   strokes: [],
   live: true,
@@ -54,7 +56,8 @@ const state = {
   autoTriedUrl: null,
   cmpSel: [],
   compareMode: false,
-  detailId: null
+  detailId: null,
+  recapKey: null       // 그래프에서 고른 '다시 캡처' 대상 구간
 };
 
 let poseLandmarker = null;
@@ -204,6 +207,8 @@ async function loadFile(file) {
   state.file = file;
   state.url = URL.createObjectURL(file);
   state.phases = {};
+  state.series = [];
+  state.recapKey = null;
   state.traces = { wrist: [], head: [] };
   state.strokes = [];
   state.lm = null;
@@ -712,8 +717,8 @@ function roundLm(lm) {
 const AUTO = {
   coarseW: 400,     // 1단계 분석 해상도
   fineW: 480,       // 2단계 분석 해상도
-  coarseStep: 0.1,  // 1단계 샘플 간격(초)
-  fineMax: 24,      // 구간당 2단계 최대 프레임 수
+  coarseStep: 0.1,  // 1단계 샘플 간격(초) — 3~6초 영상의 0.25초 다운스윙을 놓치지 않게
+  coarseMax: 48,    // 1단계 최대 프레임 수
   minGap: 0.03      // 구간 사이 최소 간격(초)
 };
 
@@ -731,7 +736,7 @@ async function grabPose(t, maxW = AUTO.coarseW) {
 async function coarseScan(dur, setText) {
   const t0 = Math.min(0.1, dur * 0.03);
   const t1 = Math.max(t0 + 0.1, dur * 0.97);
-  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep), 16, 32);
+  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep) + 1, 18, AUTO.coarseMax);
   const out = [];
   for (let i = 0; i < n; i++) {
     setText(`1단계 · 전체 훑기 ${i + 1} / ${n}`);
@@ -742,18 +747,33 @@ async function coarseScan(dur, setText) {
   return out;
 }
 
-/** 2단계: 후보 구간을 프레임 간격(약 1fps 간격의 1/30초)으로 촘촘히 다시 훑는다 */
-async function fineScan(win, label, setText) {
+/** 2단계: 좁힌 구간을 프레임 간격 수준으로 촘촘히 다시 훑는다 */
+async function fineScan(win, label, setText, { step = 0.04, max = 16 } = {}) {
   const [lo, hi] = win;
   if (!(hi > lo)) return [];
-  const step = clamp(1 / (state.fps || 30), 0.025, 0.045);
-  const n = clamp(Math.round((hi - lo) / step) + 1, 3, AUTO.fineMax);
+  const n = clamp(Math.round((hi - lo) / step) + 1, 3, max);
   const out = [];
   for (let i = 0; i < n; i++) {
     setText(`2단계 · ${label} 정밀 탐색 ${i + 1} / ${n}`);
     const sm = await grabPose(lo + (hi - lo) * i / (n - 1), AUTO.fineW);
     if (sm) out.push(sm);
     if (i % 5 === 4) await nextFrame();
+  }
+  return out;
+}
+
+/** 여러 번의 훑기에서 모은 손목 샘플을 시간순으로 합친다(같은 프레임 중복 제거) */
+function mergeSeries(list) {
+  const arr = list.filter(Boolean).sort((a, b) => a.t - b.t);
+  const out = [];
+  for (const s of arr) {
+    const last = out[out.length - 1];
+    if (last && s.t - last.t < 0.012) {
+      // 더 촘촘한 2단계 샘플이 있으면 그쪽을 남긴다
+      if (s.t === last.t && s.wy) out[out.length - 1] = s;
+      continue;
+    }
+    out.push({ t: s.t, wx: s.wx, wy: s.wy });
   }
   return out;
 }
@@ -792,15 +812,20 @@ async function autoPhases({ auto = false } = {}) {
       return;
     }
 
-    /* 2단계 — 후보 구간 정밀 재탐색 */
+    /* 2단계 — 후보 구간 정밀 재탐색 (임팩트는 프레임 간격 수준으로 촘촘히) */
+    const fps = state.fps || 30;
     const fine = {
-      address: await fineScan(plan.windows.address, '어드레스', setText),
-      top: await fineScan(plan.windows.top, '백스윙 톱', setText),
-      impact: await fineScan(plan.windows.impact, '임팩트', setText),
-      finish: await fineScan(plan.windows.finish, '피니시', setText)
+      address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.06, max: 8 }),
+      top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.05), max: 16 }),
+      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / fps, 0.02, 0.04), max: 26 }),
+      finish: await fineScan(plan.windows.finish, '피니시', setText, { step: 0.06, max: 14 })
     };
+    state.series = mergeSeries([
+      ...coarse,
+      ...fine.address, ...fine.top, ...fine.impact, ...fine.finish
+    ]);
     const pick = {
-      address: pickAddressFrame(fine.address, { minWy: plan.addressHeight }) || plan.phases.address,
+      address: pickAddressFrame(fine.address, { endT: plan.phases.address.t + 0.25, minWy: plan.addressHeight }) || plan.phases.address,
       top: pickTopFrame(fine.top) || plan.phases.top,
       impact: pickImpactFrame(fine.impact) || plan.phases.impact,
       finish: pickFinishFrame(fine.finish) || plan.phases.finish
@@ -840,8 +865,10 @@ async function autoPhases({ auto = false } = {}) {
     }
 
     state.traces = { wrist: [], head: [] };
+    state.recapKey = null;
     renderPhases();
     renderAnalysis();
+    hideRecap();
 
     /* 잡은 구간 중 임팩트(없으면 톱)에서 멈춰 결과를 보여 준다 */
     const spot = state.phases.impact || state.phases.top || state.phases.address;
@@ -853,10 +880,10 @@ async function autoPhases({ auto = false } = {}) {
 
     const a = currentAnalysis();
     toast(a.unreliable
-      ? '자동 추정 결과가 스윙 구간과 맞지 않습니다. 구간을 직접 잡아 주세요.'
-      : '4구간을 자동으로 잡았습니다. 틀린 곳은 눌러서 다시 캡처하세요.', 3200);
+      ? '자동 추정 결과가 스윙 구간과 맞지 않습니다. 아래 그래프를 탭해 그 자리에서 다시 캡처하세요.'
+      : '4구간을 자동으로 잡았습니다. 어긋난 구간은 그래프를 탭해 바로 고칠 수 있습니다.', 3400);
     if (auto) {
-      const card = $('#analysisCard');
+      const card = $('#vizCard') || $('#analysisCard');
       if (card) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 280);
     }
   } catch (e) {
@@ -923,7 +950,235 @@ function renderAnalysis() {
   if (a.care.length) cards.push(`<div class="fcard care"><h3>🦵 하체·부상 방지</h3><ul>${a.care.map(c => `<li><b>${c.title}</b> — ${c.text}</li>`).join('')}</ul></div>`);
   $('#cards').innerHTML = cards.join('');
   $('#notes').innerHTML = a.notes.map(n => `<p>· ${n}</p>`).join('');
+  const more = $('#moreMetrics');
+  if (more) more.classList.toggle('hidden', !a.rows.length);
+  renderViz(a);
 }
+
+/* ------------------------------------------------------------------ */
+/* 그래프 (직접 그린 SVG — 외부 라이브러리 없음)                        */
+/* ------------------------------------------------------------------ */
+const CH_W = 320, CH_H = 132;
+const PH_META = {
+  address: { name: '어드레스', color: '#2fbf7f' },
+  top: { name: '톱', color: '#e9c46a' },
+  impact: { name: '임팩트', color: '#e5736a' },
+  finish: { name: '피니시', color: '#7fb3e8' }
+};
+
+/** ① 손목 높이(금색)·속도(초록) 곡선 + 4구간 마커. 탭하면 그 시점으로 이동 */
+function timelineSVG(phases, series, domain) {
+  const [t0, t1] = domain;
+  const padL = 5, padR = 5, padT = 16, padB = 16;
+  const iw = CH_W - padL - padR, ih = CH_H - padT - padB;
+  const pts = (series || []).filter(s => s && Number.isFinite(s.t) && Number.isFinite(s.wy) && s.t >= t0 - 1e-6 && s.t <= t1 + 1e-6);
+  const X = t => padL + clamp((t - t0) / Math.max(t1 - t0, 1e-4), 0, 1) * iw;
+  let hand = '', area = '', speed = '';
+  if (pts.length >= 2) {
+    const ys = pts.map(p => p.wy);
+    const yMin = Math.min(...ys), yMax = Math.max(...ys);
+    const Yh = v => padT + (v - yMin) / Math.max(yMax - yMin, 1e-4) * ih;
+    const sp = wristSpeeds(pts);
+    const spMax = Math.max(...sp, 1e-6);
+    const Ys = v => padT + ih - (v / spMax) * ih;
+    hand = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Yh(p.wy).toFixed(1)}`).join(' ');
+    area = `${hand} L${X(pts[pts.length - 1].t).toFixed(1)},${(padT + ih).toFixed(1)} L${X(pts[0].t).toFixed(1)},${(padT + ih).toFixed(1)} Z`;
+    speed = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Ys(sp[i]).toFixed(1)}`).join(' ');
+  }
+  const grid = [0.34, 0.67].map(f => `<line class="ch-grid" x1="${padL}" x2="${CH_W - padR}" y1="${(padT + ih * f).toFixed(1)}" y2="${(padT + ih * f).toFixed(1)}"/>`).join('');
+  const marks = PHASES.map((p, i) => {
+    const ph = phases[p.key];
+    if (!ph || typeof ph.t !== 'number') return '';
+    const x = X(ph.t).toFixed(1);
+    return `<g><line x1="${x}" x2="${x}" y1="${padT}" y2="${(padT + ih).toFixed(1)}" stroke="${PH_META[p.key].color}" stroke-width="1" stroke-dasharray="2.5 3" opacity=".6"/>
+      <circle cx="${x}" cy="${padT}" r="4.2" fill="${PH_META[p.key].color}"/>
+      <text class="ch-num" x="${x}" y="${padT - 6}" text-anchor="middle" fill="${PH_META[p.key].color}">${i + 1}</text></g>`;
+  }).join('');
+  const ticks = [0, 0.5, 1].map(f => {
+    const t = t0 + (t1 - t0) * f;
+    const anchor = f === 0 ? 'start' : f === 1 ? 'end' : 'middle';
+    return `<text class="ch-tick" x="${X(t).toFixed(1)}" y="${CH_H - 4}" text-anchor="${anchor}">${t.toFixed(1)}s</text>`;
+  }).join('');
+  const note = pts.length < 2
+    ? `<text class="ch-tick" x="${CH_W / 2}" y="${padT + ih / 2}" text-anchor="middle">영상을 자동 추정하면 손목 곡선이 그려집니다</text>`
+    : '';
+  return `<svg class="ch-svg" viewBox="0 0 ${CH_W} ${CH_H}" data-t0="${t0}" data-t1="${t1}" role="img" aria-label="스윙 리듬 그래프 — 손목 높이와 속도">
+    ${grid}
+    ${area ? `<path d="${area}" class="ch-area"/>` : ''}
+    ${speed ? `<path d="${speed}" class="ch-speed"/>` : ''}
+    ${hand ? `<path d="${hand}" class="ch-hand"/>` : ''}
+    ${marks}${ticks}${note}
+  </svg>`;
+}
+
+/** ① 아래 구간 칩: 이름 + 시간(초) */
+function phaseChipsHTML(phases, activeKey = null) {
+  return PHASES.map((p, i) => {
+    const ph = phases[p.key];
+    if (!ph || typeof ph.t !== 'number') return '';
+    return `<button class="ph-chip ${activeKey === p.key ? 'on' : ''}" data-ph="${p.key}">
+      <i style="background:${PH_META[p.key].color}"></i><span>${i + 1} ${PH_META[p.key].name}</span><b>${ph.t.toFixed(2)}s</b></button>`;
+  }).join('');
+}
+
+/** ② 항목별 수평 게이지: 정상(초록)/주의(노랑)/교정 필요(빨강) 범위 위 현재 위치 */
+function gaugesHTML(rows) {
+  if (!rows || !rows.length) return '<p class="hint">임팩트를 캡처하면 항목별 변화가 표시됩니다.</p>';
+  return rows.map(r => {
+    const max = Math.max(r.max, r.warn * 1.2, 1e-3);
+    const P = v => 50 + clamp(v / max, -1, 1) * 50;
+    const zone = (a, b, cls) => {
+      const l = P(a), w = Math.max(0, P(b) - l);
+      return w > 0.2 ? `<i class="gz ${cls}" style="left:${l.toFixed(1)}%;width:${w.toFixed(1)}%"></i>` : '';
+    };
+    const value = r.unknown ? '판단 어려움' : `${r.value >= 0 ? '+' : ''}${r.value.toFixed(1)}${r.unit}`;
+    return `<div class="gauge">
+      <div class="g-row"><span class="g-lab">${r.label}</span><span class="g-val ${r.level}">${value}</span></div>
+      <div class="g-track">
+        ${zone(-max, -r.warn, 'bad')}${zone(-r.warn, -r.ok, 'warn')}${zone(-r.ok, r.ok, 'ok')}${zone(r.ok, r.warn, 'warn')}${zone(r.warn, max, 'bad')}
+        <b class="g-zero"></b>
+        ${r.unknown ? '' : `<b class="g-mark ${r.level}" style="left:${P(r.value).toFixed(1)}%"></b>`}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/** 4구간 추이: 척추각(°·금색 계열)과 머리 높이 변화(%·초록 계열) */
+function trendSVG(phases) {
+  const pts = trendSeries(phases);
+  if (pts.length < 2) return '<p class="hint">구간을 2개 이상 잡으면 흐름이 그려집니다.</p>';
+  const w = CH_W, h = 116, padL = 10, padR = 10, padT = 16, padB = 20;
+  const iw = w - padL - padR, ih = h - padT - padB;
+  const n = pts.length;
+  const X = i => padL + (n === 1 ? iw / 2 : iw * i / (n - 1));
+  const sp = pts.map(p => p.spine), hd = pts.map(p => p.headUp);
+  const spPad = Math.max((Math.max(...sp) - Math.min(...sp)) * 0.18, 0.6);
+  const hdPad = Math.max((Math.max(...hd) - Math.min(...hd)) * 0.18, 1.5);
+  const spMin = Math.min(...sp) - spPad, spMax = Math.max(...sp) + spPad;
+  const hdMin = Math.min(...hd, 0) - hdPad, hdMax = Math.max(...hd, 0) + hdPad;
+  const Ys = v => padT + ih - (v - spMin) / Math.max(spMax - spMin, 1e-4) * ih;
+  const Yh = v => padT + ih - (v - hdMin) / Math.max(hdMax - hdMin, 1e-4) * ih;
+  const line = (vals, Y, cls) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(vals[i]).toFixed(1)}`).join(' ');
+  const dots = (vals, Y, cls) => pts.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(vals[i]).toFixed(1)}" r="2.6" class="${cls}-dot"/>`).join('');
+  const labels = pts.map((p, i) => `<text class="ch-tick" x="${X(i).toFixed(1)}" y="${h - 6}" text-anchor="middle">${p.name}</text>`).join('');
+  const spineVals = pts.map((p, i) => `<text class="ch-val ch-val-sp" x="${X(i).toFixed(1)}" y="${(Ys(sp[i]) - 6).toFixed(1)}" text-anchor="middle">${sp[i].toFixed(0)}°</text>`).join('');
+  const headVals = pts.map((p, i) => `<text class="ch-val ch-val-hd" x="${X(i).toFixed(1)}" y="${(Yh(hd[i]) + 12).toFixed(1)}" text-anchor="middle">${hd[i] >= 0 ? '+' : ''}${hd[i].toFixed(0)}%</text>`).join('');
+  return `<svg class="ch-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="4구간 자세 흐름 그래프">
+    <text class="ch-tick" x="${padL}" y="10">척추각(°)</text>
+    <text class="ch-tick" x="${w - padR}" y="10" text-anchor="end">머리 높이 변화(%)</text>
+    <path d="${line(sp, Ys)}" class="ch-spine"/>${dots(sp, Ys, 'ch-spine')}
+    <path d="${line(hd, Yh)}" class="ch-head"/>${dots(hd, Yh, 'ch-head')}
+    ${spineVals}${headVals}${labels}
+  </svg>`;
+}
+
+/** 그래프에 보여 줄 시간 범위: 어드레스 조금 앞 ~ 피니시 조금 뒤 */
+function vizDomain(duration) {
+  const t = k => (state.phases[k] ? state.phases[k].t : null);
+  let lo = 0, hi = duration || 1;
+  if (t('address') != null) lo = Math.max(0, t('address') - 0.45);
+  if (t('finish') != null) hi = Math.min(duration || t('finish') + 0.45, t('finish') + 0.45);
+  if (!(hi > lo + 0.2)) { lo = 0; hi = duration || 1; }
+  return [lo, hi];
+}
+
+function renderViz(a = currentAnalysis()) {
+  const wrap = $('#vizBody'), empty = $('#vizEmpty');
+  if (!wrap) return;
+  const any = PHASES.some(p => state.phases[p.key]);
+  if (empty) empty.classList.toggle('hidden', any);
+  wrap.classList.toggle('hidden', !any);
+  if (!any) return;
+  const domain = vizDomain(state.duration);
+  const chart = $('#rhythmChart');
+  if (chart) {
+    chart.innerHTML = timelineSVG(state.phases, state.series, domain);
+    attachTimeline(chart.querySelector('svg'));
+  }
+  const chips = $('#phaseChips');
+  if (chips) {
+    chips.innerHTML = phaseChipsHTML(state.phases, state.recapKey);
+    $$('#phaseChips .ph-chip').forEach(b => { b.onclick = () => pickMoment(state.phases[b.dataset.ph].t, b.dataset.ph); });
+  }
+  const gl = $('#gaugeList');
+  if (gl) gl.innerHTML = gaugesHTML(gaugeRows(state.phases));
+  const tc = $('#trendChart');
+  if (tc) tc.innerHTML = trendSVG(state.phases);
+  if (state.recapKey) showRecap();
+}
+
+/** 그래프 탭 → 해당 시점으로 이동 */
+function attachTimeline(svg) {
+  if (!svg) return;
+  const t0 = Number(svg.dataset.t0), t1 = Number(svg.dataset.t1);
+  svg.addEventListener('pointerdown', e => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const x = (e.clientX - r.left) / r.width * CH_W;
+    const iw = CH_W - 10;
+    const t = t0 + clamp((x - 5) / iw, 0, 1) * (t1 - t0);
+    let key = null, dmin = 14;
+    for (const p of PHASES) {
+      const ph = state.phases[p.key];
+      if (!ph) continue;
+      const px = 5 + clamp((ph.t - t0) / Math.max(t1 - t0, 1e-4), 0, 1) * iw;
+      const d = Math.abs(px - x);
+      if (d < dmin) { dmin = d; key = p.key; }
+    }
+    pickMoment(t, key);
+  });
+}
+
+/** 그래프에서 고른 시점으로 영상을 옮기고 '이 지점으로 다시 캡처'를 띄운다 */
+async function pickMoment(t, key = null) {
+  if (!state.duration) return;
+  stopPlayback();
+  state.recapKey = key || nearestPhaseKey(t);
+  await seekTo(t);
+  if (!state.recapKey) { hideRecap(); return; }
+  showRecap();
+}
+
+function nearestPhaseKey(t) {
+  let key = null, dmin = Infinity;
+  for (const p of PHASES) {
+    const ph = state.phases[p.key];
+    if (!ph) continue;
+    const d = Math.abs(ph.t - t);
+    if (d < dmin) { dmin = d; key = p.key; }
+  }
+  return key;
+}
+
+/** 프레임 단위 이동(오버레이 재분석 없이) — 다시 캡처 위치를 미세 조정할 때 */
+async function nudgeFrame(dir) {
+  if (!state.duration) return;
+  stopPlayback();
+  await seekTo(video.currentTime + dir / (state.fps || 30));
+  $('#timeNow').textContent = fmt(video.currentTime);
+  $('#seek').value = Math.round(video.currentTime / state.duration * 1000);
+  if (state.recapKey) showRecap();
+}
+
+function showRecap() {
+  const bar = $('#recapBar');
+  if (!bar) return;
+  if (!state.recapKey) { hideRecap(); return; }
+  const meta = PH_META[state.recapKey];
+  $('#recapLabel').innerHTML = `<b style="color:${meta.color}">${meta.name}</b> <span>${fmt(video.currentTime)}</span>`;
+  bar.classList.remove('hidden');
+  $$('.phase').forEach(b => b.classList.toggle('active', b.dataset.phase === state.recapKey));
+  const cur = $('#phaseChips');
+  if (cur) $$('#phaseChips .ph-chip').forEach(b => b.classList.toggle('on', b.dataset.ph === state.recapKey));
+}
+
+function hideRecap() {
+  state.recapKey = null;
+  const bar = $('#recapBar');
+  if (bar) bar.classList.add('hidden');
+  $$('.phase').forEach(b => b.classList.remove('active'));
+}
+
 
 /* ------------------------------------------------------------------ */
 /* 저장 / 기록                                                         */
@@ -931,6 +1186,16 @@ function renderAnalysis() {
 function compactPhase(ph) {
   if (!ph) return null;
   return { t: +ph.t.toFixed(3), thumb: ph.thumb, lm: ph.lm, summary: ph.summary };
+}
+
+/** 기록에 저장할 손목 시계열(최대 90점, 전체 구간을 고르게) */
+function compactSeries(series, max = 90) {
+  const arr = series || [];
+  const pick = p => ({ t: +p.t.toFixed(2), x: +p.wx.toFixed(3), y: +p.wy.toFixed(3) });
+  if (arr.length <= max) return arr.map(pick);
+  const out = [];
+  for (let i = 0; i < max; i++) out.push(pick(arr[Math.round(i * (arr.length - 1) / (max - 1))]));
+  return out;
 }
 
 function saveRecord() {
@@ -951,6 +1216,7 @@ function saveRecord() {
     phases: Object.fromEntries(PHASES.map(p => [p.key, compactPhase(state.phases[p.key])])),
     analysis: { score: a.score, verdict: a.verdict, rows: a.rows, good: a.good, fix: a.fix, drills: a.drills, care: a.care, notes: a.notes },
     trace: state.traces.wrist.slice(0, 60).map(p => ({ x: +p.x.toFixed(4), y: +p.y.toFixed(4), t: +p.t.toFixed(2) })),
+    series: compactSeries(state.series),
     strokes: state.strokes.map(s => ({ tool: s.tool, color: s.color, width: s.width, points: s.points.map(p => ({ x: +p.x.toFixed(4), y: +p.y.toFixed(4) })) }))
   };
   const recs = loadJSON(LS_RECORDS, []);
@@ -1046,6 +1312,26 @@ function openDetail(id) {
     <span class="val">${x.from} <s>→</s> ${x.to}${x.hint ? ` <s>· ${x.hint}</s>` : ''}</span>
     <span class="dl ${x.level}">${x.delta}</span></div>`).join('');
 
+  const recPhases = r.phases || {};
+  const recSeries = (r.series || []).map(p => ({ t: p.t, wx: p.x, wy: p.y }));
+  const tA = recPhases.address && recPhases.address.t;
+  const tF = recPhases.finish ? recPhases.finish.t : (recPhases.impact ? recPhases.impact.t : null);
+  let dom = [0, r.duration || 1];
+  if (typeof tA === 'number') dom[0] = Math.max(0, tA - 0.45);
+  if (typeof tF === 'number') dom[1] = Math.min(r.duration || tF + 0.45, tF + 0.45);
+  if (!(dom[1] > dom[0] + 0.2)) dom = [0, r.duration || 1];
+  const viz = (recPhases.address || recPhases.impact) ? `
+    <div class="card">
+      <h2 class="h2">스윙 그래프</h2>
+      <div class="viz-title"><b>① 스윙 리듬</b><span>손 높이·속도</span></div>
+      <div class="chart">${timelineSVG(recPhases, recSeries, dom)}</div>
+      <div class="ph-chips static">${phaseChipsHTML(recPhases)}</div>
+      <div class="viz-title"><b>② 자세 변화</b><span>어드레스 대비 임팩트</span></div>
+      <div class="gauges">${gaugesHTML(gaugeRows(recPhases))}</div>
+      <div class="viz-title"><b>4구간 흐름</b><span>척추각 · 머리 높이</span></div>
+      ${trendSVG(recPhases)}
+    </div>` : '';
+
   const cards = [];
   if (a.good?.length) cards.push(`<div class="fcard good"><h3>✅ 잘된 점</h3><ul>${a.good.map(t => `<li>${t}</li>`).join('')}</ul></div>`);
   if (a.fix?.length) cards.push(`<div class="fcard fix"><h3>🎯 교정 포인트</h3><ul>${a.fix.map(t => `<li>${t}</li>`).join('')}</ul></div>`);
@@ -1063,6 +1349,7 @@ function openDetail(id) {
       ${r.memo ? `<p class="tiny">📝 ${escapeHtml(r.memo)}</p>` : ''}
       <p class="tiny dim">${fmtDate(r.ts)} · ${r.duration}s · ${r.fps}fps${r.fileName ? ' · ' + escapeHtml(r.fileName) : ''}</p>
     </div>
+    ${viz}
     ${rows ? `<div class="card"><h2 class="h2">수치 비교</h2><div class="table">${rows}</div></div>` : ''}
     <div class="card">${cards.join('') || '<p class="empty">피드백이 없습니다.</p>'}</div>
     ${r.trace?.length > 1 ? '<div class="card"><h2 class="h2">손목 궤적</h2><canvas id="traceCanvas" style="width:100%;aspect-ratio:1/1;background:#08130e;border-radius:10px;border:1px solid #1e3a2c"></canvas></div>' : ''}
@@ -1203,6 +1490,15 @@ $$('.drawtools button').forEach(b => b.onclick = () => {
 
 $$('.phase').forEach(b => b.onclick = () => capturePhase(b.dataset.phase));
 $('#btnAutoPhase').onclick = () => autoPhases();
+
+/* 그래프에서 고른 지점 다시 캡처 */
+$('#btnRecap').onclick = () => {
+  const key = state.recapKey;
+  if (!key) return;
+  capturePhase(key);
+};
+$('#btnRecapPrev').onclick = async () => { await nudgeFrame(-1); };
+$('#btnRecapNext').onclick = async () => { await nudgeFrame(1); };
 $('#btnSave').onclick = saveRecord;
 $('#btnSaveTop').onclick = saveRecord;
 

@@ -336,6 +336,74 @@ export function buildAnalysis({ phases = {}, view = '후면', care = false } = {
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* 그래프용 요약 — 항목별 게이지와 4구간 추이                              */
+/* ------------------------------------------------------------------ */
+/** 허용 범위(정상/주의/교정)가 있는 게이지 정의. 순서 = 화면 표시 순서 */
+export const GAUGE_DEFS = [
+  { key: 'leanDelta', label: '척추 기울기', unit: '°', th: TH.lean },
+  { key: 'headUp', label: '머리 상하', unit: '%', th: TH.headUp },
+  { key: 'headSide', label: '머리 좌우', unit: '%', th: TH.headSide },
+  { key: 'shoulderDelta', label: '어깨 기울기', unit: '°', th: TH.shoulder },
+  { key: 'pelvisDelta', label: '골반 기울기', unit: '°', th: TH.pelvis },
+  { key: 'knee', label: '무릎 펴짐', unit: '°', th: TH.knee }
+];
+
+/**
+ * 어드레스 대비 임팩트 변화 → 게이지 행.
+ * 각 행: { key, label, unit, value, ok, warn, max, level, unknown }
+ *   level: 'ok' | 'warn' | 'bad'  ·  max: 게이지 축의 끝(이 값 이상은 끝에 붙는다)
+ */
+export function gaugeRows(phases = {}) {
+  const A = phases.address && phases.address.summary;
+  const C = phases.impact && phases.impact.summary;
+  if (!A || !C) return [];
+  const m = compare(A, C);
+  if (!m) return [];
+  const values = {
+    leanDelta: m.leanDelta,
+    headUp: m.headUp,
+    headSide: m.headSide,
+    shoulderDelta: m.shoulderDelta,
+    pelvisDelta: m.pelvisDelta,
+    knee: Math.max(Math.abs(m.kneeLDelta), Math.abs(m.kneeRDelta))
+  };
+  return GAUGE_DEFS.map(def => {
+    let value = values[def.key];
+    // 2D 추정에서 회전이 크면 기울기 변화는 판단할 수 없음(표와 같은 규칙)
+    const unknown = (def.key === 'shoulderDelta' || def.key === 'pelvisDelta') && Math.abs(value) > 60;
+    if (unknown) value = 0;
+    const lv = unknown ? 'warn' : level(Math.abs(value), def.th);
+    return {
+      key: def.key, label: def.label, unit: def.unit, value,
+      ok: def.th.ok, warn: def.th.warn,
+      max: Math.round(def.th.warn * 1.9 * 10) / 10,
+      level: lv, unknown: !!unknown
+    };
+  });
+}
+
+/**
+ * 4구간(어드레스 → 톱 → 임팩트 → 피니시) 추이.
+ * 각 점: { key, name, t, spine(°), headUp(% of torso), ready }
+ */
+export function trendSeries(phases = {}) {
+  const A = phases.address && phases.address.summary;
+  const names = { address: '어드레스', top: '톱', impact: '임팩트', finish: '피니시' };
+  return ['address', 'top', 'impact', 'finish'].map(key => {
+    const ph = phases[key];
+    const s = ph && ph.summary;
+    if (!s) return null;
+    return {
+      key, name: names[key],
+      t: typeof ph.t === 'number' ? ph.t : null,
+      spine: Math.abs(s.spine),
+      headUp: A ? (A.head.y - s.head.y) / Math.max(A.torso, 1e-4) * 100 : 0,
+      ready: true
+    };
+  }).filter(Boolean);
+}
+
 /** 스윙 궤적 통계 (손목 경로). points: [{x,y}] 정규화, address 기준 요약 */
 export function trajectoryStats(points, A) {
   if (!points || points.length < 3 || !A) return null;
@@ -474,29 +542,42 @@ export function pickTopFrame(samples, { afterT = -Infinity, beforeT = Infinity }
   return { i: best, t: S[best].t, sample: S[best] };
 }
 
-/** 임팩트: 톱 이후 손목이 내려가는 속도가 최대이면서 최저점 부근인 프레임 */
-export function pickImpactFrame(samples, { afterT = -Infinity, beforeT = Infinity } = {}) {
+/**
+ * 임팩트: 손목이 가장 낮은 지점(wy 극댓값) 근처이면서 전체 이동 속도가 높은 프레임.
+ *
+ * 실제 골프 스윙에서 수직 하강 속도(vy)는 다운스윙 중간(하프웨이 다운)에서 최대가 되고,
+ * 임팩트는 손이 가장 낮게 내려온 지점 부근(전체 속도는 여전히 높음)이다.
+ * 그래서 vy 최대만 보면 임팩트가 다운스윙 중간으로 잡힌다 → 최저점 + 전체 속도를 함께 본다.
+ */
+export function pickImpactFrame(samples, { afterT = -Infinity, beforeT = Infinity, bottomBand = 0.15 } = {}) {
   const S = tidySeries(samples).filter(s => s.t >= afterT - 1e-6 && s.t <= beforeT + 1e-6);
   if (!S.length) return null;
   if (S.length === 1) return { i: 0, t: S[0].t, sample: S[0] };
-  const smVy = downVelocities(S);
-  const vmax = Math.max(...smVy);
-  const ys = S.map(s => s.wy);
-  const lowY = Math.max(...ys); // 손목 최저점
+  const ys = movingAvg(S.map(s => s.wy), 1);
+  const v = movingAvg(wristSpeeds(S), 1);       // 전체 손목 이동 속도(수평·수직 모두)
+  const yLow = Math.max(...ys), yHigh = Math.min(...ys);
+  const span = Math.max(yLow - yHigh, 1e-6);
+  const vmax = Math.max(...v, 0);
   if (!(vmax > 0.02)) {
-    const i = ys.indexOf(lowY);
+    const i = ys.indexOf(yLow);
     return { i, t: S[i].t, sample: S[i], fallback: true };
   }
-  let best = -1;
+  const band = Math.max(0.004, span * bottomBand);   // 손목이 최저점 근처인 프레임만
+  let best = -1, bestScore = -Infinity;
   for (let i = 0; i < S.length; i++) {
-    if (smVy[i] < vmax * 0.9) continue;
-    if (best < 0) { best = i; continue; }
-    const d = Math.abs(ys[i] - lowY), db = Math.abs(ys[best] - lowY);
-    if (d < db - 1e-9) best = i;            // 속도 최대 근처에서 더 낮은(최저점에 가까운) 쪽
-    else if (Math.abs(d - db) <= 1e-9 && S[i].t < S[best].t) best = i;
+    if (ys[i] < yLow - band) continue;
+    const depth = (ys[i] - (yLow - band)) / band;   // 1 = 가장 낮은 지점
+    // 최저점에 가까울수록(70%) + 그 지점에서 아직 빠를수록(30%) — 낮은 채로 지나가는
+    // 임팩트 순간을 고르고, 바닥이 평평하게 몇 프레임 이어지면 빠른 쪽을 남긴다.
+    const score = 0.7 * depth + 0.3 * (v[i] / vmax);
+    if (score > bestScore + 1e-9) { bestScore = score; best = i; }
   }
-  if (best < 0) best = smVy.indexOf(vmax);
-  return { i: best, t: S[best].t, sample: S[best], peakVy: smVy[best] };
+  if (best < 0) best = ys.indexOf(yLow);
+  return {
+    i: best, t: S[best].t, sample: S[best],
+    lowNorm: (ys[best] - (yLow - band)) / band,
+    speed: v[best], peakSpeed: vmax
+  };
 }
 
 /** 피니시: 임팩트 이후 손목이 높은 위치에서 멈추거나 안정화되는 프레임 */
@@ -532,41 +613,101 @@ const nearestSample = (S, t) => {
   return best;
 };
 
+/** 각 프레임 주변(±window초)의 손목 높이 폭 = 그 순간 동작의 크기. 웨글·빈스윙 구분용 */
+export function localSpan(S, ys, window = 0.6) {
+  const out = new Array(S.length).fill(0);
+  for (let i = 0; i < S.length; i++) {
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j < S.length; j++) {
+      if (Math.abs(S[j].t - S[i].t) > window) continue;
+      const y = ys[j];
+      if (y < lo) lo = y;
+      if (y > hi) hi = y;
+    }
+    out[i] = hi > lo ? hi - lo : 0;
+  }
+  return out;
+}
+
+/** idx(다운스윙)에서 뒤로 가며 손이 가장 높았던(국소 최저 y) 프레임 = 백스윙 톱 */
+export function pickTopIndexBefore(sm, idx, span = 0) {
+  let i = idx, best = idx, bestY = sm[idx];
+  const tol = Math.max(0.012, span * 0.08);
+  while (i > 0) {
+    i--;
+    if (sm[i] < bestY - 1e-9) { bestY = sm[i]; best = i; }
+    else if (sm[i] > bestY + tol) break;   // 손이 다시 내려가기 시작 → 톱을 지났다
+  }
+  return best;
+}
+
 /**
  * 1단계 샘플(영상 전체 훑기)로 4구간 후보 시점과 2단계 정밀 탐색 구간을 계산.
  * 반환: { ok, reason?, motion, phases: { address|top|impact|finish: { t, sample } }, windows }
  */
 export function detectSwing(samples, { duration = null } = {}) {
-  const { S, peak } = seriesInfo(samples, duration);
+  const { S, v, peak } = seriesInfo(samples, duration);
   if (S.length < 5) return { ok: false, reason: 'too-few', phases: null, windows: null };
   const ys = S.map(s => s.wy);
-  const range = Math.max(...ys) - Math.min(...ys);
+  const yMin = Math.min(...ys), yMax = Math.max(...ys);
+  const range = yMax - yMin;
   if (!(peak > 0.15) || range < 0.05) {
     return { ok: false, reason: 'no-motion', motion: { peak, range }, phases: null, windows: null };
   }
   const lastT = duration || S[S.length - 1].t;
+  const sm = movingAvg(ys, 1);
 
-  // 다운스윙(손목이 가장 빠르게 내려가는 지점)을 먼저 찾는다.
-  // 피니시가 백스윙 톱보다 손이 높은 스윙이 많아, 전체 최고점을 톱으로 보면 틀린다.
+  /* 1) 본 스윙의 다운스윙을 먼저 찾는다.
+   *    내려가는 속도만 보면 웨글·빈스윙(작고 빠른 동작)에 밀릴 수 있어,
+   *    그 순간의 손목 이동 폭(동작 크기)을 함께 곱해 '가장 큰 스윙'을 고른다.
+   *    피니시가 백스윙 톱보다 손이 높은 스윙이 많아 전체 최고점을 톱으로 보면 안 된다. */
   const dv = downVelocities(S);
-  let downIdx = 0;
-  for (let i = 1; i < dv.length; i++) if (dv[i] > dv[downIdx]) downIdx = i;
+  const amp = localSpan(S, ys, 0.6);
+  const ampMax = Math.max(...amp, 1e-6);
+  let downIdx = 0, downScore = -Infinity;
+  for (let i = 0; i < S.length; i++) {
+    const score = dv[i] * (0.35 + 0.65 * amp[i] / ampMax);
+    if (score > downScore + 1e-9) { downScore = score; downIdx = i; }
+  }
+  if (!(dv[downIdx] > 0.02)) {
+    // 내려가는 구간이 뚜렷하지 않으면 손이 가장 낮았던 지점을 다운스윙 끝으로 본다
+    downIdx = ys.indexOf(yMax);
+  }
   const downT = S[downIdx].t;
 
-  // 톱 후보 → 그 높이를 기준으로 어드레스(손이 낮게 안정된 프레임) → 톱 확정
-  const roughTop = (downT > S[0].t + 0.03 ? pickTopFrame(S, { beforeT: downT }) : null) || pickTopFrame(S);
-  const yTop = roughTop ? roughTop.sample.wy : Math.min(...ys);
-  const yLow = Math.max(...ys);
-  const minWy = yTop + (yLow - yTop) * 0.35; // 손이 최저점 근처에 있는 프레임만 어드레스 후보
-  const A = pickAddressFrame(S, { endT: roughTop ? roughTop.t : lastT, minWy }) || {
-    t: S[0].t, sample: S[0], motionStartT: (roughTop ? roughTop.t : lastT)
-  };
-  const topPick = (downT > A.t + 0.08 ? pickTopFrame(S, { afterT: A.t + 0.05, beforeT: downT }) : null) || roughTop;
-  const topT = topPick ? topPick.t : clamp(A.t + (lastT - A.t) * 0.35, A.t + 0.05, lastT);
+  /* 2) 백스윙 톱: 다운스윙 직전에 손이 가장 높이 올라간(국소 최저 y) 프레임.
+   *    슬로우모션에서 톱 정지 구간이 길면 그 구간의 '처음'을 톱으로 본다. */
+  let topIdx = pickTopIndexBefore(sm, downIdx, range);
+  const topBand = Math.max(0.008, range * 0.03);
+  while (topIdx > 0 && sm[topIdx - 1] <= sm[topIdx] + topBand) topIdx--;
+  const topT0 = S[topIdx].t;
 
-  const impactPick = pickImpactFrame(S, { afterT: topT + 0.03, beforeT: lastT });
-  const impactT = impactPick ? impactPick.t : clamp(topT + (lastT - topT) * 0.25, topT + 0.02, lastT);
-  const finishPick = pickFinishFrame(S, { afterT: impactT + 0.03, beforeT: lastT });
+  /* 3) 어드레스: 본 스윙의 백스윙이 시작되기 직전, 손이 낮은 채로 멈춰 있던 프레임.
+   *    톱에서 뒤로 가며 백스윙(움직임)을 지나 처음 만나는 정지 프레임을 쓴다.
+   *    (영상 앞부분의 웨글·걷기·연습 스윙이 아니라 '이 스윙' 직전 정지 구간) */
+  const tail = Math.min(S.length - 1, downIdx + Math.max(2, Math.round(S.length * 0.12)));
+  const yTop = sm[topIdx];
+  const yLow = Math.max(...sm.slice(topIdx, tail + 1));
+  const minWy = yTop + (yLow - yTop) * 0.35; // 손이 최저점 근처에 있는 프레임만 어드레스 후보
+  const thr = Math.max(0.05, peak * 0.12);   // 이보다 느리면 '멈춘 것'으로 본다
+  let settleIdx = -1, backStartIdx = -1;
+  for (let i = topIdx; i > 0; i--) {          // 톱 정지 구간을 지나 백스윙 안으로
+    if (v[i] > thr) { backStartIdx = i; break; }
+  }
+  if (backStartIdx > 0) {
+    let j = backStartIdx - 1;                 // 백스윙 시작 직전 정지 프레임까지
+    while (j > 0 && v[j] > thr) j--;
+    settleIdx = j;
+  }
+  const A = (settleIdx >= 0 && sm[settleIdx] >= minWy)
+    ? { i: settleIdx, t: S[settleIdx].t, sample: S[settleIdx], motionStartT: S[backStartIdx].t }
+    : (pickAddressFrame(S, { endT: topT0, minWy }) || { t: S[0].t, sample: S[0], motionStartT: topT0 });
+  const topT = Math.max(topT0, A.t + 0.05);
+
+  /* 4) 임팩트: 톱 이후 손목 최저점 + 전체 속도 (다운스윙이 끝나는 부근까지만 탐색) */
+  const impactPick = pickImpactFrame(S, { afterT: topT + 0.02, beforeT: Math.min(lastT, downT + 0.8) });
+  const impactT = impactPick ? impactPick.t : Math.min(lastT, Math.max(downT, topT + 0.05));
+  const finishPick = pickFinishFrame(S, { afterT: impactT + 0.02, beforeT: lastT });
   let finishT = finishPick ? finishPick.t : lastT;
 
   // 시간 순서 보장: address < top < impact < finish (최소 간격 유지)
@@ -596,11 +737,14 @@ export function detectSwing(samples, { duration = null } = {}) {
       finish: { t: times[3], sample: nearestSample(S, times[3]) }
     },
     addressHeight: minWy,
+    downT,                                   // 다운스윙이 가장 빨랐던 시점(디버깅·그래프용)
+    swing: { startT: window(times[0] - 0.55, times[0] + 0.2)[0], endT: times[3] + 0.5 },
     windows: {
-      address: window(times[0] - 0.4, Math.min(backT, times[0] + 0.12)),
-      top: window(times[1] - 0.35, times[1] + 0.3),
-      impact: window(times[2] - 0.4, times[2] + 0.35),
-      finish: window(times[3] - 0.5, times[3] + 0.6)
+      address: window(times[0] - 0.5, Math.min(backT, times[0] + 0.15)),
+      top: window(times[1] - 0.45, times[1] + 0.3),
+      // 임팩트만은 프레임 간격 수준으로 촘촘히 다시 본다(0.25초짜리 다운스윙을 놓치지 않게)
+      impact: window(times[2] - 0.32, Math.min(lastT, Math.max(downT + 0.1, times[2] + 0.3))),
+      finish: window(times[3] - 0.45, times[3] + 0.6)
     }
   };
 }
