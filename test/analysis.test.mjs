@@ -423,3 +423,58 @@ test('trendSeries: 어드레스 기준 4구간 척추각·머리 높이 추이�
   assert.ok(Math.abs(pts[1].headUp - 10) < 0.6, `headUp=${pts[1].headUp}`);
   assert.ok(pts.every(p => p.spine >= 0));
 });
+
+/* ------------------------------------------------------------------ */
+/* 실제 영상 회귀: 야간 후면 촬영 20.6초 (김동희 님 제공)               */
+/*   기존 코드는 1단계 간격이 0.43초라 다운스윙을 놓치고, 영상 끝의      */
+/*   걷기 동작을 스윙으로 잡았다(톱 18.06s · 임팩트 19.67s).             */
+/* ------------------------------------------------------------------ */
+test('detectSwing: 실제 야간 영상(20.6초)에서 어드레스·톱·임팩트·피니시를 잡는다', async () => {
+  const { REAL_SWING_SAMPLES, REAL_SWING_DURATION } = await import('./fixtures/real-swing-2026-11-30.mjs');
+  const plan = detectSwing(REAL_SWING_SAMPLES, { duration: REAL_SWING_DURATION });
+  assert.equal(plan.ok, true);
+  const { address, top, impact, finish } = plan.phases;
+  assert.ok(address.t > 12.2 && address.t < 13.1, `address=${address.t}`);
+  assert.ok(top.t > 13.5 && top.t < 14.3, `top=${top.t}`);
+  assert.ok(impact.t > 14.0 && impact.t < 14.7, `impact=${impact.t}`);
+  assert.ok(finish.t > 14.8 && finish.t < 15.9, `finish=${finish.t}`);
+  // 걷기 구간(16초 이후)을 잡지 않았는지
+  assert.ok(impact.t < 15.5, `impact=${impact.t}`);
+});
+
+test('detectSwing: 영상 끝의 걷기(발이 움직이고 손목이 크게 흔들림)를 스윙으로 잡지 않는다', () => {
+  // 0~1.5 어드레스 → 1.5~3.0 백스윙(천천히) → 3.0~3.3 다운스윙(빠르게) → 3.3~4.0 팔로우스루 → 정지
+  // 6~10 걷기: 손목이 더 크게 오르내리고(Y 흔들림 0.16) 발목이 오른쪽으로 이동
+  const y = t => {
+    if (t < 1.5) return 0.66;
+    if (t < 3.0) return 0.66 - 0.12 * (t - 1.5) / 1.5;
+    if (t < 3.3) return 0.54 + 0.10 * (t - 3.0) / 0.3;
+    if (t < 4.0) return 0.64 - 0.08 * (t - 3.3) / 0.7;
+    if (t < 6) return 0.56;
+    return 0.60 + 0.08 * Math.sin((t - 6) * Math.PI); // 2초 주기로 크게 흔들리는 걷기
+  };
+  const S = [];
+  for (let t = 0.1; t <= 10; t += 0.2) {
+    const walk = t >= 6;
+    S.push({
+      t: +t.toFixed(2),
+      wy: y(+t.toFixed(2)),
+      wx: walk ? 0.5 + (t - 6) * 0.06 : 0.5,
+      ax: walk ? 0.42 + (t - 6) * 0.055 : 0.42
+    });
+  }
+  const plan = detectSwing(S, { duration: 10 });
+  assert.equal(plan.ok, true);
+  assert.ok(plan.phases.impact.t > 2.8 && plan.phases.impact.t < 3.7, `impact=${plan.phases.impact.t}`);
+  assert.ok(plan.phases.finish.t < 6, `finish=${plan.phases.finish.t}`);
+});
+
+test('swingCandidates: 발이 움직이는 구간(걷기)은 점수가 낮다', async () => {
+  const { swingCandidates } = await import('../analysis.js');
+  const walk = [];
+  for (let t = 0; t <= 3; t += 0.1) {
+    walk.push({ t: +t.toFixed(2), wy: 0.6 + 0.06 * Math.sin(t * 3), wx: 0.4 + t * 0.08, ax: 0.4 + t * 0.07 });
+  }
+  const cands = swingCandidates(walk, {});
+  assert.ok(cands.every(c => c.stance < 0.2), JSON.stringify(cands.map(c => c.stance)));
+});

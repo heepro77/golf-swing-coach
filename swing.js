@@ -6,7 +6,7 @@ import {
   summarize, compare, buildAnalysis, trajectoryStats,
   detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame,
   wristSpeeds, gaugeRows, trendSeries
-} from './analysis.js?v=13';
+} from './analysis.js?v=14';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -721,8 +721,9 @@ function roundLm(lm) {
 const AUTO = {
   coarseW: 400,     // 1단계 분석 해상도
   fineW: 480,       // 2단계 분석 해상도
-  coarseStep: 0.1,  // 1단계 샘플 간격(초) — 3~6초 영상의 0.25초 다운스윙을 놓치지 않게
-  coarseMax: 48,    // 1단계 최대 프레임 수
+  coarseStepMin: 0.1,   // 1단계 샘플 간격 하한(초)
+  coarseStepMax: 0.22,  // 1단계 샘플 간격 상한(초) — 이보다 성기면 0.25초 다운스윙을 놓친다
+  coarseMax: 96,    // 1단계 최대 프레임 수(긴 영상은 간격으로 늘어난다)
   minGap: 0.03      // 구간 사이 최소 간격(초)
 };
 
@@ -733,14 +734,29 @@ async function grabPose(t, maxW = AUTO.coarseW) {
   if (!lm) return null;
   const s = summarize(lm);
   if (!s || !(s.confidence >= 0.35)) return null;
-  return { t, lm, s, wx: s.wrist.x, wy: s.wrist.y, torso: s.torso };
+  // ax(발목 중심 x)·hx(골반 중심 x)는 '발이 붙어 있는 스윙'과 '걸어 나가는 동작'을
+  // 구분하는 데 쓴다. 야간 원거리 촬영처럼 손목이 흔들리는 영상에서 특히 중요하다.
+  // 발목이 잘 안 보이는 프레임(화면에 발이 안 나오는 촬영)은 값을 비워 두어
+  // 엉뚱한 좌표로 스윙을 걸러내지 않게 한다.
+  const vis = i => (typeof lm[i].visibility === 'number' ? lm[i].visibility : 1);
+  const ankleOk = Math.min(vis(27), vis(28)) >= 0.5;
+  const hipOk = Math.min(vis(23), vis(24)) >= 0.5;
+  return {
+    t, lm, s, wx: s.wrist.x, wy: s.wrist.y, torso: s.torso,
+    ax: ankleOk ? s.ankleMid.x : undefined,
+    hx: hipOk ? s.hip.x : undefined
+  };
 }
 
 /** 1단계: 영상 전체를 훑어 손목 좌표(x, y)와 속도를 모은다 */
 async function coarseScan(dur, setText, shouldStop = () => false) {
   const t0 = Math.min(0.1, dur * 0.03);
   const t1 = Math.max(t0 + 0.1, dur * 0.97);
-  const n = clamp(Math.round((t1 - t0) / AUTO.coarseStep) + 1, 18, AUTO.coarseMax);
+  // 영상이 길어도 간격이 coarseStepMax를 넘지 않게 프레임 수를 늘린다.
+  // (20초 영상에서 48장이면 간격 0.43초 → 다운스윙·임팩트가 통째로 사라졌다)
+  const span = t1 - t0;
+  const step = clamp(span / (AUTO.coarseMax - 1), AUTO.coarseStepMin, AUTO.coarseStepMax);
+  const n = clamp(Math.round(span / step) + 1, 18, AUTO.coarseMax);
   const out = [];
   for (let i = 0; i < n; i++) {
     if (shouldStop()) return out;
@@ -779,7 +795,7 @@ function mergeSeries(list) {
       if (s.t === last.t && s.wy) out[out.length - 1] = s;
       continue;
     }
-    out.push({ t: s.t, wx: s.wx, wy: s.wy });
+    out.push({ t: s.t, wx: s.wx, wy: s.wy, ax: s.ax, hx: s.hx });
   }
   return out;
 }
@@ -824,9 +840,9 @@ async function autoPhases({ auto = false } = {}) {
     /* 2단계 — 후보 구간 정밀 재탐색 (임팩트는 프레임 간격 수준으로 촘촘히) */
     const fps = state.fps || 30;
     const fine = {
-      address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.06, max: 8 }, stale),
-      top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.05), max: 16 }, stale),
-      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / fps, 0.02, 0.04), max: 26 }, stale),
+      address: await fineScan(plan.windows.address, '어드레스', setText, { step: 0.05, max: 8 }, stale),
+      top: await fineScan(plan.windows.top, '백스윙 톱', setText, { step: clamp(1 / fps, 0.03, 0.045), max: 18 }, stale),
+      impact: await fineScan(plan.windows.impact, '임팩트', setText, { step: clamp(1 / (fps * 1.5), 0.02, 0.03), max: 26 }, stale),
       finish: await fineScan(plan.windows.finish, '피니시', setText, { step: 0.06, max: 14 }, stale)
     };
     if (stale()) return;

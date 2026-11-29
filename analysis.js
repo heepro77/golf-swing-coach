@@ -580,31 +580,40 @@ export function pickImpactFrame(samples, { afterT = -Infinity, beforeT = Infinit
   };
 }
 
-/** 피니시: 임팩트 이후 손목이 높은 위치에서 멈추거나 안정화되는 프레임 */
-export function pickFinishFrame(samples, { afterT = -Infinity, beforeT = Infinity, stableWindow = 0.2 } = {}) {
+/**
+ * 피니시: 임팩트 뒤 팔로우스루가 끝나고 자세가 안정되는 프레임.
+ *
+ * 손목 '속도'만 보면 클럽을 내려 서 있는 자세가 더 조용하게 보인다(실제 야간 영상에서
+ * 손목 y가 0.56~0.62로 흔들려 피니시와 정지 자세가 비슷했다). 그래서
+ * (1) 손이 가장 높이 올라간(피니시 자세) 프레임을 먼저 보고 (2) 비슷한 높이 중
+ * 가장 이른 프레임을 고른다. 호출 쪽이 임팩트 +0.45~1.6초로 구간을 좁혀 주면
+ * 팔로우스루 중간이 아니라 피니시 정지 자세에 떨어진다.
+ */
+export function pickFinishFrame(samples, { afterT = -Infinity, beforeT = Infinity, stableWindow = 0.35, peakSpeed = null } = {}) {
   const S = tidySeries(samples).filter(s => s.t >= afterT - 1e-6 && s.t <= beforeT + 1e-6);
   if (!S.length) return null;
   if (S.length === 1) return { i: 0, t: S[0].t, sample: S[0], steady: true };
   const v = movingAvg(wristSpeeds(S), 1);
   const ys = S.map(s => s.wy);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  const band = Math.max((maxY - minY) * 0.3, 0.015); // 팔로우스루 상단 근처
-  const high = [];
-  for (let i = 0; i < S.length; i++) if (ys[i] <= minY + band) high.push(i);
-  const thr = Math.max(Math.max(...v) * 0.16, Math.min(0.18, Math.max(...v) * 0.35));
-  // 손목이 높은 구간 중, 그 뒤로 움직임이 잦아드는 첫 프레임
-  for (const i of high) {
+  const smY = movingAvg(ys, 1);
+  const vmax = Math.max(...v, 1e-6);
+  // 기준 속도는 '전체 스윙의 최고 속도'를 우선 쓴다. 구간 안 최고 속도만 쓰면
+  // 손목 흔들림(야간 원거리 촬영에서 0.1~0.15)이 '아직 움직이는 중'으로 보인다.
+  const ref = num(peakSpeed) && peakSpeed > 0 ? Math.max(peakSpeed, vmax) : vmax;
+  const thr = Math.max(ref * 0.2, 0.03);             // 이보다 느리면 '멈춘 것'으로 본다
+  const quietAfter = i => {
     let sum = 0, n = 0;
     for (let j = i + 1; j < S.length; j++) {
       if (S[j].t - S[i].t > stableWindow) break;
       sum += v[j]; n++;
     }
-    if (n >= 2 && sum / n <= thr) return { i, t: S[i].t, sample: S[i], steady: true };
-  }
-  // 영상이 다 돌아도 멈추지 않았으면 가장 높은 곳을 피니시로 본다
+    return n ? sum / n : Infinity;
+  };
+  // 손이 가장 높이 올라온 지점(피니시 자세). 잡음 한 점이 이기지 않도록 평활값을,
+  // 같은 높이가 여럿이면 가장 이른 프레임을 쓴다.
   let best = 0;
-  for (let i = 1; i < S.length; i++) if (ys[i] < ys[best] - 1e-6) best = i;
-  return { i: best, t: S[best].t, sample: S[best], steady: false };
+  for (let i = 1; i < S.length; i++) if (smY[i] < smY[best] - 0.002) best = i;
+  return { i: best, t: S[best].t, sample: S[best], steady: quietAfter(best) <= thr };
 }
 
 const nearestSample = (S, t) => {
@@ -652,6 +661,70 @@ export function pickTopIndexBefore(sm, idx, { span = 0, maxBack = 4, S = null } 
 }
 
 /**
+ * 발이 땅에 붙어 있는지(= 스윙인지, 걷기·정리 동작인지) 0~1 점수.
+ * 발목(없으면 골반) 중심 x가 창 안에서 거의 움직이지 않으면 1에 가깝다.
+ * ax/hx가 없는 시계열(테스트·구버전 샘플)은 판단하지 않고 중립값 1을 준다.
+ */
+function stanceStability(S, i0, i1) {
+  let has = false, lo = Infinity, hi = -Infinity, hipOnly = true;
+  for (let j = Math.max(0, i0); j <= Math.min(S.length - 1, i1); j++) {
+    const s = S[j];
+    const v = num(s.ax) ? s.ax : (num(s.hx) ? s.hx : null);
+    if (v == null) continue;
+    if (num(s.ax)) hipOnly = false;
+    has = true;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!has) return 1;
+  const tol = hipOnly ? 0.06 : 0.03;
+  const span = hi - lo;
+  return 1 / (1 + (span / tol) ** 2);
+}
+
+/**
+ * 백스윙 톱 후보(손이 올라갔다가 내려오는 전환점)를 모두 찾아 점수를 매긴다.
+ *
+ * 실제 스윙은 (1) 손이 천천히 올라가 톱에서 방향을 바꾸고 (2) 그보다 짧은 시간에 빠르게
+ * 내려오며 (3) 그동안 두 발이 땅에 붙어 있다. 반면 영상 끝의 걷기·정리 동작은 손이 크게
+ * 왕복해도 템포가 대칭이고 발이 계속 움직인다. 그래서 '손목이 가장 빨리 내려간 지점'만
+ * 보지 않고 이 세 가지 형태를 함께 점수화한다(야간 원거리 촬영에서 걷기를 스윙으로
+ * 착각하던 문제의 원인).
+ *
+ * 반환: [{ i, t, lowIdx, hiIdx, ampUp, ampDown, upDur, downDur, stance, tempo, score }]
+ */
+export function swingCandidates(samples, { backWindow = 1.6, fallWindow = 1.2 } = {}) {
+  const S = tidySeries(samples);
+  if (S.length < 5) return [];
+  const sm = movingAvg(S.map(s => s.wy), 1);
+  const idxAt = t => {
+    let lo = 0, hi = S.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (S[m].t < t) lo = m + 1; else hi = m; }
+    return lo;
+  };
+  const out = [];
+  for (let i = 0; i < S.length; i++) {
+    const t = S[i].t;
+    const iB = idxAt(t - backWindow), iF = idxAt(t + fallWindow);
+    let lowIdx = iB;
+    for (let j = iB; j <= i; j++) if (sm[j] > sm[lowIdx]) lowIdx = j;   // 백스윙 시작(손이 가장 낮던 곳)
+    let hiIdx = i;
+    for (let j = i; j <= iF; j++) if (sm[j] > sm[hiIdx]) hiIdx = j;     // 다운스윙 끝(손이 다시 내려온 곳)
+    const ampUp = sm[lowIdx] - sm[i];      // 백스윙 상승 폭
+    const ampDown = sm[hiIdx] - sm[i];     // 다운스윙 하강 폭
+    const upDur = t - S[lowIdx].t;
+    const downDur = S[hiIdx].t - t;
+    if (!(ampUp > 0.025 && ampDown > 0.03)) continue;
+    const stance = stanceStability(S, idxAt(t - 1.0), idxAt(S[hiIdx].t + 0.6));
+    // 백스윙이 다운스윙보다 길어야 한다(골프 스윙 템포). 4배를 넘는 이득은 주지 않는다.
+    const tempo = clamp(upDur / Math.max(downDur, 0.12), 1, 4) / 4;
+    const score = ampUp * ampDown * tempo * stance;
+    out.push({ i, t, lowIdx, hiIdx: Math.min(hiIdx, iF), ampUp, ampDown, upDur, downDur, stance, tempo, score });
+  }
+  return out;
+}
+
+/**
  * 1단계 샘플(영상 전체 훑기)로 4구간 후보 시점과 2단계 정밀 탐색 구간을 계산.
  * 반환: { ok, reason?, motion, phases: { address|top|impact|finish: { t, sample } }, windows }
  */
@@ -668,20 +741,29 @@ export function detectSwing(samples, { duration = null } = {}) {
   const sm = movingAvg(ys, 1);
 
   /* 1) 본 스윙의 다운스윙을 먼저 찾는다.
-   *    내려가는 속도만 보면 웨글·빈스윙(작고 빠른 동작)에 밀릴 수 있어,
-   *    그 순간의 손목 이동 폭(동작 크기)을 함께 곱해 '가장 큰 스윙'을 고른다.
-   *    피니시가 백스윙 톱보다 손이 높은 스윙이 많아 전체 최고점을 톱으로 보면 안 된다. */
-  const dv = downVelocities(S);
-  const amp = localSpan(S, ys, 0.6);
-  const ampMax = Math.max(...amp, 1e-6);
-  let downIdx = 0, downScore = -Infinity;
-  for (let i = 0; i < S.length; i++) {
-    const score = dv[i] * (0.35 + 0.65 * amp[i] / ampMax);
-    if (score > downScore + 1e-9) { downScore = score; downIdx = i; }
-  }
-  if (!(dv[downIdx] > 0.02)) {
-    // 내려가는 구간이 뚜렷하지 않으면 손이 가장 낮았던 지점을 다운스윙 끝으로 본다
-    downIdx = ys.indexOf(yMax);
+   *    '손목이 가장 빨리 내려간 지점'만 보면 영상 끝의 걷기·정리 동작이나 웨글에 밀린다.
+   *    (특히 긴 영상에서 1단계 샘플이 성기면 0.3초짜리 다운스윙은 아예 사라진다.)
+   *    그래서 백스윙→다운스윙 전환점 후보를 모두 만들어
+   *    상승·하강 폭, 백스윙/다운스윙 템포, 발 고정 여부로 점수를 매겨 고른다. */
+  const cands = swingCandidates(S, {});
+  let downIdx = -1;
+  if (cands.length) {
+    let best = cands[0];
+    for (const c of cands) if (c.score > best.score + 1e-12) best = c;
+    downIdx = best.hiIdx;
+  } else {
+    const dv = downVelocities(S);
+    const amp = localSpan(S, ys, 0.6);
+    const ampMax = Math.max(...amp, 1e-6);
+    let downScore = -Infinity;
+    for (let i = 0; i < S.length; i++) {
+      const score = dv[i] * (0.35 + 0.65 * amp[i] / ampMax);
+      if (score > downScore + 1e-9) { downScore = score; downIdx = i; }
+    }
+    if (!(downIdx >= 0) || !(downVelocities(S)[downIdx] > 0.02)) {
+      // 내려가는 구간이 뚜렷하지 않으면 손이 가장 낮았던 지점을 다운스윙 끝으로 본다
+      downIdx = ys.indexOf(yMax);
+    }
   }
   const downT = S[downIdx].t;
 
@@ -717,8 +799,14 @@ export function detectSwing(samples, { duration = null } = {}) {
   /* 4) 임팩트: 톱 이후 손목 최저점 + 전체 속도 (다운스윙이 끝나는 부근까지만 탐색) */
   const impactPick = pickImpactFrame(S, { afterT: topT + 0.02, beforeT: Math.min(lastT, downT + 0.8) });
   const impactT = impactPick ? impactPick.t : Math.min(lastT, Math.max(downT, topT + 0.05));
-  const finishPick = pickFinishFrame(S, { afterT: impactT + 0.02, beforeT: lastT });
-  let finishT = finishPick ? finishPick.t : lastT;
+  // 피니시는 임팩트 뒤 0.25~1.8초 안에서 찾는다 — 영상 끝까지 열어 두면
+  // 클럽을 내려 서 있는 동작이나 걸어 나가는 동작을 피니시로 잡는다.
+  const finishPick = pickFinishFrame(S, {
+    afterT: impactT + 0.45,
+    beforeT: Math.min(lastT, impactT + 1.6),
+    peakSpeed: peak
+  });
+  let finishT = finishPick ? finishPick.t : Math.min(lastT, impactT + 1.2);
 
   // 시간 순서 보장: address < top < impact < finish (최소 간격 유지)
   const gap = 0.02;
@@ -751,10 +839,13 @@ export function detectSwing(samples, { duration = null } = {}) {
     swing: { startT: window(times[0] - 0.55, times[0] + 0.2)[0], endT: times[3] + 0.5 },
     windows: {
       address: window(times[0] - 0.5, Math.min(backT, times[0] + 0.15)),
-      top: window(times[1] - 0.45, times[1] + 0.3),
-      // 임팩트만은 프레임 간격 수준으로 촘촘히 다시 본다(0.25초짜리 다운스윙을 놓치지 않게)
-      impact: window(times[2] - 0.32, Math.min(lastT, Math.max(downT + 0.1, times[2] + 0.3))),
-      finish: window(times[3] - 0.45, times[3] + 0.6)
+      top: window(times[1] - 0.45, times[1] + 0.25),
+      // 임팩트만은 프레임 간격 수준으로 촘촘히 다시 본다(0.25초짜리 다운스윙을 놓치지 않게).
+      // 1단계 추정은 샘플 간격(0.1~0.22초) 때문에 흔들리므로 넓게 잡고, 그 안에서 다시 고른다.
+      impact: window(times[2] - 0.4, Math.min(lastT, Math.max(downT + 0.15, times[2] + 0.4))),
+      // 피니시는 다운스윙이 끝난 뒤 1초 안쪽에 있다. 앞쪽을 넓게 둔다
+      // (늦게 잡은 '클럽을 내려 선' 자세를 피니시로 고르지 않게).
+      finish: window(times[3] - 0.7, times[3] + 0.35)
     }
   };
 }
