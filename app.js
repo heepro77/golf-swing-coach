@@ -2,8 +2,8 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=15';
-import { findGuide, FALLBACK_GUIDE } from './guides.js?v=15';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=16';
+import { findGuide, FALLBACK_GUIDE } from './guides.js?v=16';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -260,6 +260,11 @@ function escapeHtml(s) {
 function openTimer(part, id) {
   const it = (state.routine[part] || []).find(x => x.id === id);
   if (!it) return;
+  openOverlay('timer');
+  startTimer(part, id, it);
+}
+
+function startTimer(part, id, it) {
   state.timer = { part, id, set: 1, left: it.target, total: it.target, handle: null };
   $('#timerName').textContent = it.name;
   $('#timerBack').classList.remove('hidden');
@@ -273,7 +278,9 @@ function openTimer(part, id) {
         toast(`${t.set - 1}세트 완료 — ${t.set}세트 시작`, 1500);
       } else {
         clearInterval(t.handle);
-        closeTimer();
+        state.timer = null;
+        $('#timerBack').classList.add('hidden');
+        closeOverlay();
         const key = todayKey();
         const day = dayOf(key);
         day.done[part][id] = true;
@@ -297,12 +304,12 @@ function tickTimer() {
   ring.style.strokeDasharray = `${C}`;
   ring.style.strokeDashoffset = `${C * (1 - t.left / t.total)}`;
 }
-function closeTimer() {
+function hideTimer() {
   if (state.timer?.handle) clearInterval(state.timer.handle);
   state.timer = null;
   $('#timerBack').classList.add('hidden');
 }
-$('#timerStop').onclick = closeTimer;
+$('#timerStop').onclick = () => closeOverlay();
 $('#timerDone').onclick = () => {
   const t = state.timer;
   if (!t) return;
@@ -310,9 +317,9 @@ $('#timerDone').onclick = () => {
   const day = dayOf(key);
   day.done[t.part][t.id] = true;
   syncCompleteFlags(key);
-  closeTimer();
   renderToday();
   toast('완료로 표시했습니다.');
+  closeOverlay();
 };
 
 /* ------------------------------------------------------------------ */
@@ -324,7 +331,6 @@ function openGuide(part, id) {
   const partInfo = PARTS.find(p => p.key === part) || PARTS[0];
   const g = findGuide(it);
   const guide = g || FALLBACK_GUIDE;
-  state.guide = { part, id };
 
   $('#guideFocus').textContent = g ? `${partInfo.emoji} ${guide.focus}` : `${partInfo.emoji} ${partInfo.name} · ${guide.focus}`;
   $('#guideTitle').textContent = g ? guide.title : it.name;
@@ -342,16 +348,19 @@ function openGuide(part, id) {
   $('#guideTimer').classList.toggle('hidden', it.kind !== 'time');
   $('#guideAnalyze').classList.toggle('hidden', guide.id !== 'g6');
 
+  openOverlay('guide');
+  state.guide = { part, id };
   const back = $('#guideBack');
   back.classList.remove('hidden');
   const body = $('#guideBody');
   if (body) body.scrollTop = 0;
 }
 
-function closeGuide() {
+function hideGuide() {
   $('#guideBack').classList.add('hidden');
   state.guide = null;
 }
+function closeGuide() { closeOverlay(); }
 
 $('#guideClose').onclick = closeGuide;
 $('#guideBack').onclick = e => { if (e.target.id === 'guideBack') closeGuide(); };
@@ -371,15 +380,12 @@ $('#guideTimer').onclick = () => {
   const g = state.guide;
   if (!g) return;
   const { part, id } = g;
-  closeGuide();
-  openTimer(part, id);
+  openTimer(part, id);          // 가이드 시트 자리를 타이머가 이어받는다(히스토리 한 칸 유지)
 };
-$('#guideAnalyze').onclick = () => { closeGuide(); show('analyze'); };
+$('#guideAnalyze').onclick = () => { hideGuide(); show('analyze'); };
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  if (!$('#guideBack').classList.contains('hidden')) { closeGuide(); return; }
-  if (state.timer) { closeTimer(); return; }
-  if (!$('#sheetBack').classList.contains('hidden')) $('#sheetBack').classList.add('hidden');
+  if (nav.overlay) closeOverlay();
 });
 
 /* ------------------------------------------------------------------ */
@@ -525,7 +531,6 @@ $('#btnAddItem').onclick = () => openSheet({ part: state.editPart, id: null });
 
 /* 편집 시트 */
 function openSheet({ part, id }) {
-  state.sheet = { part, id };
   const it = id ? state.routine[part].find(x => x.id === id) : null;
   $('#sheetTitle').textContent = it ? '항목 수정' : '항목 추가';
   $('#itemName').value = it ? it.name : '';
@@ -535,6 +540,8 @@ function openSheet({ part, id }) {
   $('#itemNote').value = it ? (it.note || '') : '';
   $('#sheetDelete').classList.toggle('hidden', !it);
   syncSheetFields();
+  openOverlay('sheet');
+  state.sheet = { part, id };
   $('#sheetBack').classList.remove('hidden');
   setTimeout(() => $('#itemName').focus(), 120);
 }
@@ -545,9 +552,13 @@ function syncSheetFields() {
   $('#targetLabel').textContent = kind === 'time' ? '시간(초)' : '횟수';
   $('#itemTarget').placeholder = kind === 'time' ? '30' : '10';
 }
+function hideSheet() {
+  $('#sheetBack').classList.add('hidden');
+  state.sheet = null;
+}
 $('#itemKind').onchange = syncSheetFields;
-$('#sheetClose').onclick = () => $('#sheetBack').classList.add('hidden');
-$('#sheetBack').onclick = e => { if (e.target.id === 'sheetBack') $('#sheetBack').classList.add('hidden'); };
+$('#sheetClose').onclick = () => closeOverlay();
+$('#sheetBack').onclick = e => { if (e.target.id === 'sheetBack') closeOverlay(); };
 $('#sheetSave').onclick = () => {
   const name = $('#itemName').value.trim();
   if (!name) { toast('이름을 입력해 주세요.'); return; }
@@ -572,7 +583,7 @@ $('#sheetSave').onclick = () => {
     list.push(item);
   }
   persistRoutine();
-  $('#sheetBack').classList.add('hidden');
+  closeOverlay();
   renderEditor();
   renderToday();
   toast(id ? '수정했습니다.' : '추가했습니다.');
@@ -583,7 +594,7 @@ $('#sheetDelete').onclick = () => {
   if (!confirm('이 항목을 삭제할까요? 체크 기록에는 영향이 없습니다.')) return;
   state.routine[part] = state.routine[part].filter(x => x.id !== id);
   persistRoutine();
-  $('#sheetBack').classList.add('hidden');
+  closeOverlay();
   renderEditor();
   renderToday();
   toast('삭제했습니다.');
@@ -599,13 +610,60 @@ $('#btnResetRoutine').onclick = () => {
 $('#btnRoutineGuide').onclick = () => show('guide');
 
 /* ------------------------------------------------------------------ */
-/* 화면 전환                                                           */
-/* ------------------------------------------------------------------ */
+/* 화면 전환 + 뒤로 가기(히스토리)                                       */
+/* ------------------------------------------------------------------
+ * 폰의 뒤로 가기(브라우저 popstate)가 "전 단계"가 되도록, 화면 한 칸마다
+ * 히스토리 항목을 하나씩 쌓습니다.
+ *   · 창(가이드 시트·항목 편집·타이머)이 열려 있으면 뒤로 가기 → 그 창만 닫힌다
+ *   · AI 스윙 화면 · 기록 · 루틴 탭 → 뒤로 가기 → 오늘 탭
+ *   · 오늘 탭에서 열린 창도 없으면 → 기본 뒤로 가기(앱 종료)
+ * 탭끼리 옮겨 다니는 것은 같은 층이라 항목을 쌓지 않고 바꿔 넣습니다(replace).
+ */
+const LEVEL = { today: 0, records: 1, routine: 1, analyze: 1, guide: 1, detail: 2, compare: 2 };
 const TAB_OF_VIEW = {
   today: 'today', records: 'records', routine: 'routine',
   analyze: 'today', detail: 'records', compare: 'records', guide: 'routine'
 };
-export function show(view) {
+const nav = { depth: 0, view: 'today', overlay: null };   // 지금 히스토리 항목의 상태
+let pendingView = null;                                    // 여러 칸 물러난 뒤 보여 줄 화면
+
+const navState = (depth, view, overlay = null) => ({ hr: { d: depth, v: view, o: overlay } });
+
+function pushEntry(view, overlay = null) {
+  nav.depth += 1;
+  nav.view = view;
+  nav.overlay = overlay;
+  history.pushState(navState(nav.depth, view, overlay), '', location.href);
+}
+function replaceEntry(view, overlay = null) {
+  nav.view = view;
+  nav.overlay = overlay;
+  history.replaceState(navState(nav.depth, view, overlay), '', location.href);
+}
+
+/** 창(오버레이)을 화면에서만 닫는다. 히스토리는 호출한 쪽이 맞춘다. */
+function hideOverlays() {
+  hideGuide();
+  hideSheet();
+  hideTimer();
+}
+
+/** 창 열기 — 자리가 비어 있으면 한 칸 쌓고, 다른 창이 열려 있으면 그 자리를 바꿔 쓴다. */
+function openOverlay(name) {
+  const had = !!nav.overlay;
+  hideOverlays();
+  if (had) replaceEntry(nav.view, name);
+  else pushEntry(nav.view, name);
+}
+
+/** 창 닫기(UI 버튼·배경 탭·Esc) — 화면을 닫고 히스토리도 한 칸 물러난다. */
+function closeOverlay() {
+  if (!nav.overlay) { hideOverlays(); return; }
+  hideOverlays();
+  history.back();
+}
+
+function renderView(view) {
   state.view = view;
   $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== `view-${view}`));
   $$('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB_OF_VIEW[view]));
@@ -616,6 +674,36 @@ export function show(view) {
   if (view === 'records') { renderCalendar(); renderSwingRecords(); }
   if (view === 'routine') renderEditor();
 }
+
+/** 화면 이동. 위층으로 가면 쌓고, 같은 층은 바꿔 넣고, 아래층은 물러난다. */
+export function show(view, opts = {}) {
+  if (LEVEL[view] === undefined) view = 'today';
+  if (view === nav.view && !nav.overlay) { renderView(view); return; }
+  if (opts.replace) { hideOverlays(); replaceEntry(view); renderView(view); return; }
+  if (nav.overlay) { hideOverlays(); replaceEntry(view); renderView(view); return; }
+  const to = LEVEL[view];
+  const from = LEVEL[nav.view];
+  if (to > from) { pushEntry(view); renderView(view); return; }
+  if (to === from) { replaceEntry(view); renderView(view); return; }
+  const steps = nav.depth - to;
+  if (steps <= 0) { replaceEntry(view); renderView(view); return; }
+  pendingView = view;                 // popstate 에서 이 화면으로 맞춘다
+  history.go(-steps);
+}
+
+window.addEventListener('popstate', e => {
+  const s = e.state && e.state.hr;
+  if (!s) return;                     // 앱 첫 항목보다 앞 — 브라우저 기본 동작(종료)
+  const prevView = nav.view;
+  nav.depth = s.d;
+  nav.view = s.v;
+  nav.overlay = s.o || null;
+  if (!nav.overlay) hideOverlays();   // 창이 있던 단계에서 돌아오면 창은 닫힌 상태
+  const want = pendingView;
+  pendingView = null;
+  if (want && want !== nav.view) { replaceEntry(want); renderView(want); return; }
+  if (nav.view !== prevView) renderView(nav.view);
+});
 
 $$('#tabbar button').forEach(b => b.onclick = () => show(b.dataset.tab));
 $('#btnGuide').onclick = () => show('guide');
@@ -666,4 +754,5 @@ initSwing({
 renderToday();
 renderCalendar();
 renderEditor();
-show('today');
+history.replaceState(navState(0, 'today'), '', location.href);   // 첫 항목 = 오늘 탭
+renderView('today');

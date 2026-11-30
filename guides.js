@@ -3,99 +3,17 @@
  *
  * 기본 루틴 항목 id(m1~g6)로 먼저 찾고, 없으면 종목명으로 찾습니다.
  * 사용자가 직접 추가한 항목은 FALLBACK_GUIDE 로 안전하게 대신합니다.
- * 그림은 모두 이 파일 안에서 만드는 SVG 라서 인터넷 없이도 보입니다.
+ * 그림은 assets/guides/{id}.webp 로 넣어 두어 인터넷 없이도 보입니다(서비스워커가 미리 받아 둠).
  * 2025 아킬레스건 수술 회복을 고려해 발목·아킬레스건·무릎·허리 보호를 기준으로 썼습니다.
  */
 
-const INK = '#e3f1e9';      // 앞쪽 팔다리
-const INK2 = '#7fa28f';     // 뒤쪽 팔다리(원근)
-const ARMC = '#c9dfd2';     // 팔(몸통과 구분되는 톤)
-const GOLD = '#e9c46a';     // 강조·동작 방향
-const PANEL = '#0b1a13';    // 머리 안쪽(그림 배경색)
-const GROUND = '#2b4a39';
-const MUTED = '#7f9e8e';
-
-/* ------------------------------------------------------------------ */
-/* 그림 도구                                                           */
-/* ------------------------------------------------------------------ */
-const pts = a => a.map(([x, y]) => `${x} ${y}`).join(' L ');
-
-const OUTLINE = '#07110c';
-
-/** 몸통·팔다리 선. 기본으로 어두운 테두리를 깔아 겹치는 부분이 구분되게 합니다. */
-const stroke = (a, { c = INK, w = 7, o = 1, dash = '', outline = false } = {}) => {
-  const d = `M ${pts(a)}`;
-  const ring = outline
-    ? `<path d="${d}" fill="none" stroke="${OUTLINE}" stroke-width="${w + 4.5}" stroke-linecap="round" stroke-linejoin="round"/>`
-    : '';
-  return `${ring}<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${o}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-};
-
-const curve = (d, { c = INK, w = 7, o = 1, dash = '' } = {}) =>
-  `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${o}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-
-const goldLine = (a, w = 7) =>
-  `${stroke(a, { c: GOLD, w: w + 14, o: 0.10 })}${stroke(a, { c: GOLD, w: Math.max(3.4, w * 0.5) })}`;
-
-const goldDot = ([x, y], r = 5) =>
-  `<circle cx="${x}" cy="${y}" r="${r + 7}" fill="${GOLD}" opacity=".13"/><circle cx="${x}" cy="${y}" r="${r}" fill="${GOLD}"/>`;
-
-const jointDot = ([x, y], r = 3.4, c = '#3d6b52') => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
-
-const text = (x, y, t, { c = MUTED, size = 10, anchor = 'middle', weight = 600 } = {}) =>
-  `<text x="${x}" y="${y}" fill="${c}" font-size="${size}" font-family="inherit" font-weight="${weight}" text-anchor="${anchor}" letter-spacing="0">${t}</text>`;
-
-const arrow = (u, d, { c = GOLD, w = 2.6, o = 0.9, dash = '5 5' } = {}) =>
-  `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${dash}" opacity="${o}" marker-end="url(#${u}-ah)"/>`;
-
 /**
- * 사람 그리기. 좌표는 360×190 판 안. 머리는 중심점, 나머지는 관절 좌표.
- * arms/legs 는 각각 [팔꿈치, 손] / [무릎, 발목, 발끝] 배열입니다.
+ * 종목 그림 — `assets/guides/{id}.webp` (512×341, 앱 다크그린 톤에 맞춘 WebP)
+ * 12점은 CC0 3D 마네킹 렌더(Open Exercise Illustrations), 6점은 위키미디어 Commons /
+ * Pexels 사진입니다. 출처·라이선스는 assets/guides/CREDITS.md 에 적었습니다.
  */
-function human({ head, neck, hip, arms = [], legs = [], ink = INK, armInk = ARMC, w = 7, headR = 12, headInk }) {
-  const out = [
-    stroke([neck, hip], { c: ink, w, outline: true }),
-    `<circle cx="${head[0]}" cy="${head[1]}" r="${headR + 2.2}" fill="none" stroke="${OUTLINE}" stroke-width="${headR + 2.2}"/>`
-  ];
-  for (const a of arms) out.push(stroke([neck, ...a], { c: armInk, w, outline: true }));
-  for (const l of legs) out.push(stroke([hip, ...l], { c: ink, w, outline: true }));
-  out.push(`<circle cx="${head[0]}" cy="${head[1]}" r="${headR}" fill="${PANEL}" stroke="${headInk || ink}" stroke-width="5.5"/>`);
-  return out.join('');
-}
-
-/** 그림 한 장(360×190). */
-function panel(u, body, { ground = true, glow = [180, 118] } = {}) {
-  const grid = [0, 1, 2, 3, 4, 5]
-    .map(i => `<line x1="${40 + i * 56}" y1="22" x2="${40 + i * 56}" y2="166" stroke="#17301f" stroke-width="1"/>`).join('');
-  return `<svg class="gd-art" viewBox="0 0 360 190" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <defs>
-    <linearGradient id="${u}-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#12291e"/><stop offset="1" stop-color="#0a1811"/>
-    </linearGradient>
-    <radialGradient id="${u}-glow" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="${GOLD}" stop-opacity=".19"/><stop offset="1" stop-color="${GOLD}" stop-opacity="0"/>
-    </radialGradient>
-    <marker id="${u}-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto-start-reverse">
-      <path d="M 1 1.4 L 9 5 L 1 8.6" fill="none" stroke="${GOLD}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-  </defs>
-  <rect width="360" height="190" rx="16" fill="url(#${u}-bg)"/>
-  <ellipse cx="${glow[0]}" cy="${glow[1]}" rx="118" ry="80" fill="url(#${u}-glow)"/>
-  ${grid}
-  ${ground ? `<path d="M 26 166 H 334" stroke="${GROUND}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1 8"/>` : ''}
-  ${body}
-</svg>`;
-}
-
-/** 벽(문틀) — 오른쪽이나 왼쪽에 세우는 기둥 */
-const wall = (x, { top = 30, bottom = 166, side = 1 } = {}) =>
-  `<path d="M ${x} ${top} V ${bottom}" stroke="#2e4d3c" stroke-width="5" stroke-linecap="round"/>
-   ${[0, 1, 2, 3, 4].map(i => `<path d="M ${x - 6 * side} ${top + 14 + i * 26} l ${-9 * side} 7" stroke="#22402f" stroke-width="2.4" stroke-linecap="round"/>`).join('')}`;
-
-const ballDot = ([x, y], r = 4.2) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#d6ebe0" opacity=".9"/>`;
-
-const club = (from, to, c = '#a8c8b7') =>
-  `<path d="M ${from[0]} ${from[1]} L ${to[0]} ${to[1]}" stroke="${c}" stroke-width="3.2" stroke-linecap="round"/>`;
+const artOf = id =>
+  `<img class="gd-art" src="./assets/guides/${id}.webp" width="512" height="341" alt="" loading="lazy" decoding="async">`;
 
 /* ------------------------------------------------------------------ */
 /* 가이드                                                              */
@@ -107,22 +25,7 @@ export const GUIDES = {
     title: '발목 돌리기',
     focus: '발목 가동성 · 아킬레스건 예열',
     caption: '발끝으로 천천히 큰 원을 그려 발목 관절을 풀고, 종아리·아킬레스건을 운동 전에 깨웁니다.',
-    art: u => panel(u, `
-      ${wall(326, { side: -1 })}
-      ${human({
-        head: [201, 55], neck: [200, 70], hip: [198, 110],
-        arms: [[[238, 86], [320, 84]]],
-        legs: [
-          [[212, 136], [221, 152], [238, 150]],
-          [[198, 138], [196, 162], [210, 166]]
-        ]
-      })}
-      ${goldLine([[198, 110], [212, 136], [221, 152]], 7)}
-      ${goldDot([221, 152], 4.6)}
-      ${arrow(u, 'M 234 146 C 250 146 248 166 230 164', { dash: '4 5' })}
-      ${text(272, 40, '발끝으로 큰 원', { size: 10 })}
-      ${text(180, 182, '발목만 움직이고 무릎·허리는 고정')}
-    `),
+    art: () => artOf('m1'),
     steps: [
       '벽이나 의자에 한 손을 짚고 한 발로 섭니다. 선 발의 무릎은 곧게, 든 발은 바닥에서 살짝만 띄웁니다.',
       '발끝으로 시계 방향 10회, 반대 방향 10회를 크게 돌립니다. 발목만 움직이고 무릎·허리는 흔들지 않습니다.',
@@ -141,22 +44,7 @@ export const GUIDES = {
     title: '종아리 벽 밀기 스트레칭',
     focus: '종아리 뒤쪽 · 발목 배굴',
     caption: '뒷발 뒤꿈치를 바닥에 붙인 채 골반을 벽 쪽으로 밀어 종아리 뒤쪽을 길게 늘립니다.',
-    art: u => panel(u, `
-      ${wall(330, { side: -1 })}
-      ${human({
-        head: [214, 58], neck: [212, 73], hip: [186, 110],
-        arms: [[[252, 88], [322, 84]]],
-        legs: [
-          [[208, 138], [212, 162], [226, 166]],
-          [[146, 136], [118, 161], [104, 165]]
-        ]
-      })}
-      ${goldLine([[146, 136], [118, 161]], 7)}
-      ${goldDot([118, 161], 4.6)}
-      ${arrow(u, 'M 166 96 C 188 92 206 94 218 100', { dash: '4 5' })}
-      ${text(112, 40, '골반을 벽 쪽으로', { size: 10 })}
-      ${text(180, 182, '뒤꿈치를 바닥에 붙이고 30초')}
-    `),
+    art: () => artOf('m2'),
     steps: [
       '벽에서 한 발짝 반쯤 물러나 두 손을 벽에 짚습니다. 늘릴 다리를 뒤로 보내고 발끝은 정면을 향하게 둡니다.',
       '뒷발 뒤꿈치를 바닥에 붙이고 뒷무릎을 폅니다. 허리와 엉덩이가 일직선이 되게 섭니다.',
@@ -175,21 +63,7 @@ export const GUIDES = {
     title: '아킬레스건 부드럽게 늘리기',
     focus: '아킬레스건 · 가자미근',
     caption: '뒷무릎을 살짝 굽힌 채 뒤꿈치를 바닥에 붙여, 아킬레스건 쪽을 통증 없는 범위에서 부드럽게 늘립니다.',
-    art: u => panel(u, `
-      ${wall(330, { side: -1 })}
-      ${human({
-        head: [208, 56], neck: [206, 71], hip: [188, 108],
-        arms: [[[244, 88], [322, 86]]],
-        legs: [
-          [[206, 136], [208, 162], [222, 166]],
-          [[152, 143], [124, 162], [110, 166]]
-        ]
-      })}
-      ${goldLine([[152, 143], [124, 162]], 7)}
-      ${goldDot([124, 162], 4.8)}
-      ${text(268, 40, '뒷무릎 살짝 굽히기', { size: 10 })}
-      ${text(180, 182, '20초 · 통증 없는 범위에서')}
-    `),
+    art: () => artOf('m3'),
     steps: [
       '벽을 짚고 뒷발을 반 발짝 뒤로 보냅니다. 뒤꿈치를 바닥에 붙이고 발끝은 정면을 향하게.',
       '뒷무릎을 살짝 굽히면 종아리 아래쪽과 아킬레스건이 늘어납니다. 이 자세로 20초 유지합니다.',
@@ -208,19 +82,7 @@ export const GUIDES = {
     title: '고관절 90/90 스트레칭',
     focus: '고관절 회전 · 골반 가동성',
     caption: '앉아서 양 무릎을 90°로 접고 골반을 앞다리 쪽으로 기울여, 스윙에 필요한 고관절 회전을 엽니다.',
-    art: u => panel(u, `
-      ${stroke([[150, 148], [126, 152], [92, 157]], { c: INK2, w: 6.5, outline: true })}
-      ${stroke([[150, 112], [130, 132], [114, 150]], { c: INK2, w: 6, outline: true })}
-      ${human({
-        head: [150, 97], neck: [150, 112], hip: [150, 148],
-        arms: [[[176, 128], [198, 142]]],
-        legs: [[[198, 146], [204, 162], [218, 166]]]
-      })}
-      ${goldDot([150, 148], 5)}
-      ${arrow(u, 'M 168 122 C 178 132 176 142 166 148', { dash: '4 5' })}
-      ${text(112, 40, '등을 펴고 골반을 앞다리 쪽으로', { size: 10 })}
-      ${text(180, 182, '40초 유지 · 좌우 번갈아 2세트')}
-    `),
+    art: () => artOf('m4'),
     steps: [
       '바닥에 앉아 앞다리 무릎을 90°, 옆으로 접은 다리도 90°가 되게 놓습니다. 발등은 편하게 둡니다.',
       '등을 곧게 세우고, 숨을 내쉬며 골반을 앞다리 쪽으로 천천히 기울입니다. 손은 뒤에 짚어도 좋습니다.',
@@ -239,18 +101,7 @@ export const GUIDES = {
     title: '흉추 회전 (포암 롤링)',
     focus: '등 위쪽 회전 · 어깨 가동성',
     caption: '네발 자세에서 한 손을 머리 뒤에 대고 팔꿈치를 돌려, 허리는 고정한 채 등 위쪽만 회전합니다.',
-    art: u => panel(u, `
-      ${stroke([[206, 118], [132, 116]], { c: INK, w: 7.5, outline: true })}
-      ${`<circle cx="126" cy="104" r="14.2" fill="${OUTLINE}"/><circle cx="126" cy="104" r="12" fill="${PANEL}" stroke="${INK}" stroke-width="5.5"/>`}
-      ${stroke([[132, 116], [130, 145], [128, 164]], { c: ARMC, w: 7, outline: true })}
-      ${stroke([[206, 118], [210, 145], [208, 164]], { c: INK, w: 7, outline: true })}
-      ${stroke([[206, 118], [190, 145], [186, 164]], { c: INK2, w: 6, outline: true })}
-      ${stroke([[132, 116], [170, 92], [142, 112]], { c: ARMC, w: 7, outline: true })}
-      ${goldDot([170, 92], 4.6)}
-      ${arrow(u, 'M 180 84 C 198 70 216 76 226 92', { dash: '4 5' })}
-      ${text(258, 40, '팔꿈치를 천장으로', { size: 10 })}
-      ${text(180, 182, '골반은 흔들리지 않게 · 좌우 10회')}
-    `),
+    art: () => artOf('m5'),
     steps: [
       '손과 무릎을 바닥에 대고 네발 자세를 만듭니다. 손은 어깨 아래, 무릎 아래에 쿠션을 받치면 좋습니다.',
       '한 손을 머리 뒤에 대고, 숨을 내쉬며 팔꿈치를 바닥 쪽으로 숙여 등 위쪽을 둥글게 굽힙니다.',
@@ -269,22 +120,7 @@ export const GUIDES = {
     title: '가슴·어깨 열기',
     focus: '가슴 앞쪽 · 어깨 앞면',
     caption: '문틀에 팔꿈치를 걸고 몸을 앞으로 보내, 스윙 때 굳기 쉬운 가슴과 어깨 앞쪽을 폅니다.',
-    art: u => panel(u, `
-      ${wall(330, { side: -1 })}
-      ${human({
-        head: [208, 60], neck: [206, 75], hip: [178, 112],
-        arms: [[[296, 76], [314, 50]]],
-        legs: [
-          [[202, 140], [208, 162], [222, 166]],
-          [[152, 142], [138, 162], [124, 166]]
-        ]
-      })}
-      ${stroke([[196, 88], [214, 96]], { c: GOLD, w: 7 })}
-      ${goldDot([202, 92], 4.4)}
-      ${arrow(u, 'M 150 92 C 168 98 178 104 184 112', { dash: '4 5' })}
-      ${text(96, 40, '가슴을 앞으로', { size: 10 })}
-      ${text(180, 182, '30초 유지 · 좌우 2세트')}
-    `),
+    art: () => artOf('m6'),
     steps: [
       '문틀이나 벽 모서리에 팔꿈치를 어깨 높이로 걸고, 손은 위로 세워 문틀을 잡습니다. 팔꿈치 각도는 90°.',
       '한 발 앞으로 내딛어 가슴을 앞으로 보냅니다. 어깨는 귀에서 멀리 내리고 턱은 살짝 당깁니다.',
@@ -304,30 +140,7 @@ export const GUIDES = {
     title: '맨몸 스쿼트',
     focus: '하체 · 엉덩이 · 고관절',
     caption: '엉덩이를 뒤로 빼며 앉았다가 뒤꿈치로 바닥을 밀어 일어납니다. 깊이보다 무릎 방향이 먼저입니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [105, 56], neck: [104, 71], hip: [104, 110],
-        arms: [[[124, 88], [144, 84]]],
-        legs: [
-          [[116, 137], [114, 162], [128, 166]],
-          [[102, 137], [100, 162], [114, 166]]
-        ]
-      })}
-      ${human({
-        head: [272, 90], neck: [266, 105], hip: [248, 137],
-        arms: [[[292, 112], [312, 108]]],
-        legs: [
-          [[286, 140], [286, 162], [300, 166]],
-          [[274, 141], [276, 162], [290, 166]]
-        ],
-        ink: INK2
-      })}
-      ${goldLine([[248, 137], [286, 140]], 7)}
-      ${goldDot([286, 140], 4.6)}
-      ${arrow(u, 'M 160 118 C 184 118 204 118 226 118', { dash: '5 5' })}
-      ${text(105, 182, '시작', { c: MUTED })}
-      ${text(268, 182, '동작', { c: GOLD })}
-    `),
+    art: () => artOf('b1'),
     steps: [
       '발을 어깨너비로 벌리고 발끝은 살짝 밖으로. 팔은 앞으로 뻗어 균형을 잡습니다.',
       '숨을 들이쉬며 엉덩이를 뒤로 빼고 무릎을 굽혀 앉습니다. 무릎은 발끝이 향하는 쪽으로.',
@@ -346,23 +159,7 @@ export const GUIDES = {
     title: '카프레이즈 (뒤꿈치 들기)',
     focus: '종아리 · 아킬레스건 강화',
     caption: '3초에 걸쳐 뒤꿈치를 끝까지 올리고 3초 버틴 뒤, 3초에 걸쳐 천천히 내립니다.',
-    art: u => panel(u, `
-      ${wall(66, { side: 1 })}
-      ${stroke([[196, 136], [192, 148], [172, 166]], { c: INK2, w: 6 })}
-      ${human({
-        head: [194, 54], neck: [192, 69], hip: [190, 106],
-        arms: [[[152, 86], [76, 90]]],
-        legs: [[[190, 135], [186, 148]]]
-      })}
-      ${stroke([[186, 148], [168, 166]], { c: INK, w: 6.5, outline: true })}
-      ${stroke([[186, 148], [180, 160]], { c: INK2, w: 5.5, outline: true })}
-      ${goldLine([[190, 135], [186, 148]], 7)}
-      ${goldDot([186, 148], 4.4)}
-      ${arrow(u, 'M 240 150 C 244 124 244 96 240 72', { dash: '4 5' })}
-      ${text(288, 40, '3초 올리고 · 3초 버티기', { size: 10 })}
-      ${text(288, 56, '3초에 걸쳐 내리기', { size: 10 })}
-      ${text(180, 182, '뒤꿈치를 끝까지 · 천천히')}
-    `),
+    art: () => artOf('b2'),
     steps: [
       '벽에 두 손을 짚고 두 발을 어깨너비로 섭니다. 무릎은 살짝 편 상태.',
       '3초에 걸쳐 뒤꿈치를 최대한 높이 들고, 그 자리에서 3초 버팁니다.',
@@ -381,21 +178,7 @@ export const GUIDES = {
     title: '런지 (제자리)',
     focus: '하체 균형 · 고관절 안정',
     caption: '한 발을 앞으로 딛고 뒷무릎을 천천히 내립니다. 상체를 세우고 앞무릎 방향을 지키는 게 핵심입니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [191, 60], neck: [190, 75], hip: [184, 112],
-        arms: [[[176, 94], [170, 110]]],
-        legs: [
-          [[216, 136], [216, 162], [230, 166]],
-          [[152, 146], [126, 158], [112, 162]]
-        ]
-      })}
-      ${goldLine([[184, 112], [216, 136]], 7)}
-      ${goldDot([216, 136], 4.6)}
-      ${arrow(u, 'M 260 128 C 262 140 256 150 244 152', { dash: '4 5' })}
-      ${text(272, 40, '뒷무릎을 천천히 내리기', { size: 10 })}
-      ${text(180, 182, '8회 · 발 바꿔 2세트')}
-    `),
+    art: () => artOf('b3'),
     steps: [
       '한 발을 크게 앞으로 딛고 뒷발은 뒤에 둡니다. 발 간격은 어깨너비 정도로 유지합니다.',
       '숨을 내쉬며 뒷무릎을 바닥 쪽으로 천천히 내립니다. 앞무릎은 발끝을 넘지 않게 하고 상체는 세웁니다.',
@@ -414,17 +197,7 @@ export const GUIDES = {
     title: '플랭크',
     focus: '몸통 · 코어 안정',
     caption: '팔꿈치와 발끝으로 버티며 머리부터 발뒤꿈치까지 일직선을 만듭니다. 허리가 처지면 무릎 플랭크로.',
-    art: u => panel(u, `
-      ${stroke([[92, 166], [130, 166]], { c: ARMC, w: 7, outline: true })}
-      ${stroke([[130, 166], [132, 141]], { c: ARMC, w: 7, outline: true })}
-      ${stroke([[196, 154], [240, 162], [274, 166]], { c: INK2, w: 6, outline: true })}
-      ${stroke([[126, 139], [196, 150], [240, 158], [272, 163], [286, 166]], { c: INK, w: 7, outline: true })}
-      ${`<circle cx="114" cy="136" r="14.2" fill="${OUTLINE}"/><circle cx="114" cy="136" r="12" fill="${PANEL}" stroke="${INK}" stroke-width="5.5"/>`}
-      ${curve('M 96 130 L 296 170', { c: GOLD, w: 1.6, o: .35, dash: '3 6' })}
-      ${goldLine([[132, 141], [196, 150]], 7)}
-      ${goldDot([196, 150], 4.4)}
-      ${text(196, 40, '머리–등–골반–발뒤꿈치 일직선')}
-    `),
+    art: () => artOf('b4'),
     steps: [
       '팔꿈치를 어깨 바로 아래에 두고 팔뚝은 바닥에 붙입니다. 발끝을 세웁니다(발목이 불편하면 무릎 플랭크).',
       '머리-등-골반-발뒤꿈치가 일직선이 되게 배와 엉덩이에 힘을 줍니다.',
@@ -443,20 +216,7 @@ export const GUIDES = {
     title: '데드버그',
     focus: '코어 · 허리 보호',
     caption: '허리를 바닥에 붙인 채 팔과 다리를 교차로 뻗어, 허리를 지키면서 몸통을 강화합니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [120, 148], neck: [136, 154], hip: [206, 156],
-        arms: [[[128, 122], [124, 98]]],
-        legs: [
-          [[252, 146], [294, 152], [310, 160]],
-          [[212, 120], [248, 114], [256, 100]]
-        ]
-      })}
-      ${goldLine([[136, 160], [206, 160]], 6)}
-      ${goldDot([170, 160], 4)}
-      ${text(96, 40, '허리를 바닥에 붙이고', { size: 10 })}
-      ${text(180, 182, '3초에 걸쳐 천천히 · 좌우 10회')}
-    `),
+    art: () => artOf('b5'),
     steps: [
       '바로 누워 허리를 바닥에 붙이고 두 팔을 천장으로 듭니다. 무릎은 90°로 세웁니다.',
       '숨을 내쉬며 오른팔과 왼다리를 천천히 뻗습니다. 허리가 뜨기 직전까지만 내려갑니다.',
@@ -475,20 +235,7 @@ export const GUIDES = {
     title: '빠르게 걷기',
     focus: '유산소 · 발목 적응',
     caption: '허리를 펴고 평소보다 조금 빠르게 20분. 마지막 2분은 속도를 줄여 정리합니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [171, 52], neck: [170, 67], hip: [174, 108],
-        arms: [[[148, 88], [136, 104]], [[200, 90], [214, 104]]],
-        legs: [
-          [[158, 136], [146, 160], [132, 166]],
-          [[196, 136], [220, 156], [234, 161]]
-        ]
-      })}
-      ${arrow(u, 'M 250 92 C 272 88 294 88 312 92', { dash: '6 5' })}
-      ${text(280, 40, '조금 빠르게, 20분', { size: 10 })}
-      ${[0, 1, 2].map(i => `<path d="M ${70 + i * 20} 166 h 12" stroke="#3d6b52" stroke-width="2.6" stroke-linecap="round"/>`).join('')}
-      ${text(180, 182, '평지 위주 · 마지막 2분은 천천히')}
-    `),
+    art: () => artOf('b6'),
     steps: [
       '허리를 펴고 시선은 10m 앞. 어깨에 힘을 빼고 팔을 자연스럽게 흔듭니다.',
       '평소보다 조금 빠르게, 숨이 살짝 찰 정도의 속도로 20분 걷습니다.',
@@ -508,22 +255,7 @@ export const GUIDES = {
     title: '어드레스 셋업',
     focus: '기본 자세 · 허리 중립',
     caption: '엉덩이를 뒤로 빼 고관절에서 숙이고, 허리를 편평하게 유지한 채 팔을 힘없이 늘어뜨립니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [212, 94], neck: [196, 88], hip: [162, 110],
-        arms: [[[194, 114], [192, 134]]],
-        legs: [
-          [[162, 138], [160, 162], [174, 166]],
-          [[150, 138], [148, 162], [162, 166]]
-        ]
-      })}
-      ${club([192, 134], [206, 163])}
-      ${ballDot([211, 161])}
-      ${goldLine([[162, 110], [196, 88]], 7)}
-      ${arrow(u, 'M 148 102 C 138 112 134 124 138 134', { dash: '4 5' })}
-      ${text(112, 40, '엉덩이를 뒤로 · 허리는 편평하게', { size: 10 })}
-      ${text(180, 182, '고관절에서 40~50° 숙이기')}
-    `),
+    art: () => artOf('g1'),
     steps: [
       '발을 어깨너비로 벌리고 체중은 발바닥 중앙에 고르게 둡니다.',
       '엉덩이를 뒤로 빼며 고관절에서 상체를 40~50° 숙입니다. 허리는 굽히지 말고 편평하게.',
@@ -542,21 +274,7 @@ export const GUIDES = {
     title: '하프 스윙',
     focus: '어깨 회전 · 스윙 경로',
     caption: '왼팔이 바닥과 평행이 되는 9시 지점까지만 백스윙하고, 같은 경로로 팔로스루합니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [218, 96], neck: [202, 90], hip: [168, 112],
-        arms: [[[168, 78], [128, 86]]],
-        legs: [
-          [[168, 140], [166, 162], [180, 166]],
-          [[156, 140], [154, 162], [168, 166]]
-        ]
-      })}
-      ${club([128, 86], [102, 56])}
-      ${goldLine([[202, 90], [168, 78], [128, 86]], 7)}
-      ${arrow(u, 'M 124 104 C 150 118 176 116 194 104', { dash: '4 5' })}
-      ${text(96, 40, '9시 지점까지 어깨 회전으로', { size: 10 })}
-      ${text(180, 182, '같은 경로로 팔로스루 3시까지')}
-    `),
+    art: () => artOf('g2'),
     steps: [
       '어드레스에서 왼팔이 바닥과 평행이 되는 9시 지점까지만 백스윙합니다.',
       '손목 각도를 유지하고 어깨 회전으로 움직입니다. 손으로 클럽을 들어 올리지 않습니다.',
@@ -575,21 +293,7 @@ export const GUIDES = {
     title: '풀 스윙',
     focus: '전체 스윙 · 체중 이동',
     caption: '톱까지 올라갔다가 하체에서 시작해 왼쪽으로 체중을 옮기며 피니시까지. 힘은 70%로.',
-    art: u => panel(u, `
-      ${human({
-        head: [214, 92], neck: [200, 86], hip: [166, 112],
-        arms: [[[182, 62], [152, 50]]],
-        legs: [
-          [[166, 140], [164, 162], [178, 166]],
-          [[154, 140], [152, 162], [166, 166]]
-        ]
-      })}
-      ${club([152, 50], [118, 38])}
-      ${goldLine([[200, 86], [182, 62], [152, 50]], 7)}
-      ${arrow(u, 'M 232 118 C 252 94 250 64 230 48', { dash: '4 5' })}
-      ${text(286, 40, '어깨 회전 · 힘은 70%', { size: 10 })}
-      ${text(180, 182, '하체에서 시작해 왼쪽으로 체중 이동')}
-    `),
+    art: () => artOf('g3'),
     steps: [
       '어드레스에서 오른쪽 어깨가 등 뒤로 돌아가며 클럽을 톱까지 올립니다.',
       '하체에서 시작해 왼쪽으로 체중을 옮기며 클럽을 내려옵니다. 팔보다 몸이 먼저입니다.',
@@ -608,21 +312,7 @@ export const GUIDES = {
     title: '빈 스윙 (천천히)',
     focus: '템포 · 근육 기억',
     caption: '클럽 없이 3초 백스윙, 1초 다운스윙, 2초 피니시. 소리 내어 세며 템포를 몸에 익힙니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [212, 96], neck: [198, 90], hip: [164, 112],
-        arms: [[[196, 114], [192, 132]]],
-        legs: [
-          [[164, 140], [162, 162], [176, 166]],
-          [[152, 140], [150, 162], [164, 166]]
-        ]
-      })}
-      ${curve('M 226 92 C 254 58 300 62 306 104 C 312 146 274 160 240 142', { c: GOLD, w: 2.4, o: .5, dash: '5 7' })}
-      ${text(258, 40, '3초', { c: GOLD, size: 11 })}
-      ${text(324, 104, '1초', { c: GOLD, size: 11 })}
-      ${text(256, 176, '2초', { c: GOLD, size: 11 })}
-      ${text(112, 182, '클럽 없이 · 15회')}
-    `),
+    art: () => artOf('g4'),
     steps: [
       '클럽 없이 거울 앞에 서서 어드레스를 잡습니다.',
       '3초에 걸쳐 백스윙, 1초에 다운스윙, 2초에 피니시. 소리 내어 세어 봅니다.',
@@ -641,21 +331,7 @@ export const GUIDES = {
     title: '퍼팅 연습',
     focus: '거리감 · 어깨 진자',
     caption: '3m 거리에서 어깨만 진자처럼 움직여 퍼팅합니다. 짧게·길게를 번갈아 거리감을 익힙니다.',
-    art: u => panel(u, `
-      ${stroke([[138, 140], [136, 162], [150, 166]], { c: INK2, w: 6 })}
-      ${human({
-        head: [213, 99], neck: [196, 95], hip: [156, 116],
-        arms: [[[200, 122], [196, 142]]],
-        legs: [[[172, 140], [170, 162], [184, 166]]]
-      })}
-      ${club([196, 142], [180, 158])}
-      ${ballDot([176, 158])}
-      ${`<path d="M 168 157 H 96" stroke="${GOLD}" stroke-width="2" stroke-dasharray="4 6" opacity=".45"/>`}
-      ${`<path d="M 88 166 V 140" stroke="#a8c8b7" stroke-width="2.6"/><path d="M 88 140 L 104 146 L 88 152 Z" fill="#a8c8b7" opacity=".85"/>`}
-      ${`<circle cx="88" cy="166" r="4" fill="${PANEL}" stroke="#a8c8b7" stroke-width="2.4"/>`}
-      ${text(126, 40, '3m 거리 · 눈은 공 위에', { size: 10 })}
-      ${text(180, 182, '어깨만 진자처럼 · 손목 고정')}
-    `),
+    art: () => artOf('g5'),
     steps: [
       '발을 어깨너비로 두고 공은 왼발 앞. 무릎을 살짝 굽히고 허리는 편하게 숙입니다.',
       '눈은 공 위에 두고 어깨만 진자처럼 움직입니다. 손목과 팔꿈치는 고정.',
@@ -674,29 +350,7 @@ export const GUIDES = {
     title: 'AI 스윙 자세 체크',
     focus: '영상 촬영 · 자세 분석',
     caption: '폰을 세워 후면에서 3~6초 촬영하면 어드레스·톱·임팩트·피니시를 자동으로 잡아 분석합니다.',
-    art: u => panel(u, `
-      ${human({
-        head: [162, 92], neck: [146, 86], hip: [120, 108],
-        arms: [[[144, 110], [142, 126]]],
-        legs: [
-          [[120, 136], [118, 162], [132, 166]],
-          [[108, 136], [106, 162], [120, 166]]
-        ]
-      })}
-      ${club([142, 126], [154, 160])}
-      ${ballDot([158, 158], 3.8)}
-      ${`<rect x="234" y="38" width="80" height="130" rx="14" fill="${PANEL}" stroke="#3d6b52" stroke-width="3"/>`}
-      ${`<path d="M 264 50 h 20" stroke="#2d4c3b" stroke-width="3" stroke-linecap="round"/>`}
-      ${[[248, 72], [280, 72], [248, 112], [280, 112]].map(([x, y], i) => {
-        const on = i === 2;
-        const c = on ? GOLD : '#5c9581';
-        return `<rect x="${x}" y="${y}" width="28" height="32" rx="5" fill="#11261b" stroke="${on ? GOLD : '#2d4c3b'}" stroke-width="${on ? 1.6 : 1}"/>`
-          + `<circle cx="${x + 14}" cy="${y + 9}" r="2.8" fill="${c}"/>`
-          + `<path d="M ${x + 14} ${y + 12} V ${y + 21} M ${x + 14} ${y + 16} l -5 4 M ${x + 14} ${y + 16} l 5 4" stroke="${c}" stroke-width="1.8" stroke-linecap="round" fill="none"/>`;
-      }).join('')}
-      ${text(274, 182, '4구간 자동 캐치', { size: 9.5 })}
-      ${text(118, 182, '후면 · 전신 · 3~6초')}
-    `),
+    art: () => artOf('g6'),
     steps: [
       '폰을 세워 두고 2.5~3m 뒤에서 후면(타깃 방향)으로 전신이 다 들어오게 맞춥니다.',
       '어드레스에서 1초 정지한 뒤 스윙합니다. 영상은 3~6초면 충분합니다.',
@@ -717,19 +371,15 @@ export const FALLBACK_GUIDE = {
   title: '내가 추가한 항목',
   focus: '직접 추가한 항목',
   caption: '이 항목은 기본 루틴에 없어서 동작 그림이 없습니다. 루틴 편집에서 적어 둔 메모를 기준으로, 아래 원칙을 지켜 하세요.',
-  art: u => panel(u, `
-    ${human({
-      head: [172, 58], neck: [174, 73], hip: [178, 112],
-      arms: [[[158, 96], [152, 116]], [[192, 96], [198, 116]]],
-      legs: [
-        [[168, 138], [162, 162], [176, 166]],
-        [[190, 138], [196, 162], [210, 166]]
-      ]
-    })}
-    ${`<circle cx="268" cy="92" r="23" fill="none" stroke="${GOLD}" stroke-width="2.4" opacity=".65"/>`}
-    ${text(268, 101, '?', { c: GOLD, size: 22, weight: 700 })}
-    ${text(180, 182, '통증 없는 범위에서 천천히')}
-  `),
+  art: () => `<svg class="gd-art" viewBox="0 0 512 341" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="fb-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12291e"/><stop offset="1" stop-color="#0a1811"/></linearGradient>
+    </defs>
+    <rect width="512" height="341" fill="url(#fb-bg)"/>
+    <circle cx="256" cy="164" r="52" fill="none" stroke="#e9c46a" stroke-width="3" opacity=".5"/>
+    <path d="M 236 146 c 0 -18 40 -18 40 2 c 0 14 -20 14 -20 28" fill="none" stroke="#e9c46a" stroke-width="7" stroke-linecap="round" opacity=".8"/>
+    <circle cx="256" cy="192" r="4.5" fill="#e9c46a" opacity=".8"/>
+  </svg>`,
   steps: [
     '준비 자세에서 숨을 편하게 들이쉬고 어깨와 목의 힘을 뺍니다.',
     '동작은 천천히, 통증이 없는 범위까지만 움직입니다. 반동을 쓰지 않습니다.',

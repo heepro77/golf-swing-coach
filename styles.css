@@ -427,7 +427,8 @@ input[type=text],#memo{
 .gd-title small{display:block;font-size:10.5px;color:var(--dim);margin-bottom:2px}
 .gd-title b{font-size:16px;letter-spacing:-.3px}
 .gd-artwrap{border-radius:14px;overflow:hidden;border:1px solid var(--line);line-height:0;background:#0a1811}
-.gd-artwrap svg{width:100%;height:auto;display:block}
+.gd-artwrap svg,.gd-artwrap img{width:100%;height:auto;display:block}
+.gd-artwrap img{aspect-ratio:512/341;object-fit:cover;background:#0b1a13}
 .gd-caption{font-size:12px;color:var(--muted);margin:10px 0 0;line-height:1.6}
 .gd-meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .gd-meta span{font-size:10.5px;color:var(--gold);border:1px solid #4a3d1e;background:rgba(233,196,106,.08);border-radius:999px;padding:3px 9px}

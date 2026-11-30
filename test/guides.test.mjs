@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import { GUIDES, FALLBACK_GUIDE, GUIDE_IDS, findGuide, guideFor } from '../guides.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** app.js 의 DEFAULT_ROUTINE 과 같은 18개 항목 */
 const DEFAULT_IDS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
@@ -36,17 +41,49 @@ test('가이드마다 제목·설명·그림·3~4단계·2~3개 주의사항이 
   }
 });
 
-test('가이드 그림은 360×190 SVG 이고 깨진 값이 없다', () => {
-  const all = [...Object.values(GUIDES), FALLBACK_GUIDE];
-  for (const g of all) {
-    const svg = g.art('u');
-    assert.match(svg, /^<svg class="gd-art" viewBox="0 0 360 190"/, `${g.title} svg 시작`);
-    assert.match(svg, /<\/svg>$/, `${g.title} svg 끝`);
-    assert.ok(!/NaN|undefined|Infinity/.test(svg), `${g.title} svg 에 잘못된 좌표`);
-    assert.ok(svg.length > 600, `${g.title} svg 가 너무 짧음`);
-    // 접근성: 그림은 장식이고 설명은 본문(caption)이 담당한다
-    assert.match(svg, /aria-hidden="true"/, `${g.title} aria`);
+test('가이드 그림은 assets/guides/{id}.webp 를 가리키는 img 다', () => {
+  for (const id of DEFAULT_IDS) {
+    const art = GUIDES[id].art('u');
+    assert.match(art, /^<img class="gd-art"/, `${id} img 시작`);
+    assert.ok(art.includes(`./assets/guides/${id}.webp`), `${id} 그림 경로`);
+    assert.match(art, /width="512" height="341"/, `${id} 크기 지정`);
+    assert.match(art, /alt=""/, `${id} 접근성(장식) alt`);
+    assert.match(art, /loading="lazy"/, `${id} 지연 로딩`);
+    assert.ok(!/NaN|undefined|Infinity/.test(art), `${id} 깨진 값`);
   }
+});
+
+test('그림 파일이 실제로 있고 512×341 WebP 이며 40KB 를 넘지 않는다', () => {
+  for (const id of DEFAULT_IDS) {
+    const file = join(ROOT, 'assets', 'guides', `${id}.webp`);
+    assert.ok(existsSync(file), `${id}.webp 없음`);
+    const buf = readFileSync(file);
+    assert.equal(buf.slice(0, 4).toString('ascii'), 'RIFF', `${id} WebP RIFF 헤더`);
+    assert.equal(buf.slice(8, 12).toString('ascii'), 'WEBP', `${id} WebP 시그니처`);
+    // 청크 종류에 따라 폭·높이 위치가 다르다 (VP8X 확장 / VP8 손실 압축)
+    const chunk = buf.slice(12, 16).toString('ascii');
+    let w, h;
+    if (chunk === 'VP8X') {
+      w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    } else {
+      assert.equal(chunk, 'VP8 ', `${id} WebP 청크 ${chunk}`);
+      w = (buf[26] | (buf[27] << 8)) & 0x3fff;
+      h = (buf[28] | (buf[29] << 8)) & 0x3fff;
+    }
+    assert.equal(w, 512, `${id} 폭 ${w}`);
+    assert.equal(h, 341, `${id} 높이 ${h}`);
+    const kb = statSync(file).size / 1024;
+    assert.ok(kb > 1 && kb <= 40, `${id} 용량 ${kb.toFixed(1)}KB`);
+  }
+});
+
+test('직접 추가한 항목의 기본 그림은 글자 없는 SVG 다', () => {
+  const svg = FALLBACK_GUIDE.art('u');
+  assert.match(svg, /^<svg class="gd-art" viewBox="0 0 512 341"/);
+  assert.match(svg, /aria-hidden="true"/);
+  assert.ok(!/<text/.test(svg), '그림 안에 글자 없음');
+  assert.ok(!/NaN|undefined/.test(svg));
 });
 
 test('id 로 찾고, id 가 바뀐 항목은 이름으로 찾는다', () => {
