@@ -4,6 +4,6 @@
   "type": "module",
   "description": "하루 운동 루틴 + AI 스윙 자세 체크 PWA (빌드 없는 정적 앱, 테스트용 설정)",
   "scripts": {
-    "test": "node --test test/analysis.test.mjs"
+    "test": "node --test test/*.test.mjs"
   }
 }

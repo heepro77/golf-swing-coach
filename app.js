@@ -2,7 +2,8 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=14';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=15';
+import { findGuide, FALLBACK_GUIDE } from './guides.js?v=15';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -65,6 +66,7 @@ const state = {
   calYear: new Date().getFullYear(),
   calMonth: new Date().getMonth(),
   sheet: null,
+  guide: null,
   timer: null,
   view: 'today'
 };
@@ -209,7 +211,10 @@ function renderItems(key) {
         <b>${escapeHtml(it.name)}</b>
         <small>${itemMeta(it)}${it.note ? ' · ' + escapeHtml(it.note) : ''}</small>
       </div>
-      ${it.kind === 'time' ? `<button class="timer-btn" data-timer="${it.id}" aria-label="타이머 시작">⏱</button>` : ''}
+      <div class="it-btns">
+        <button class="gd-btn" data-guide="${it.id}" aria-label="${escapeHtml(it.name)} 동작 보기">동작</button>
+        ${it.kind === 'time' ? `<button class="timer-btn" data-timer="${it.id}" aria-label="타이머 시작">⏱</button>` : ''}
+      </div>
     </div>`;
   }).join('');
 
@@ -219,8 +224,15 @@ function renderItems(key) {
   list.querySelectorAll('[data-timer]').forEach(btn => {
     btn.onclick = e => { e.stopPropagation(); openTimer(key, btn.dataset.timer); };
   });
+  // 항목 본문이나 「동작」 버튼을 누르면 동작 가이드, 그 밖의 여백은 완료 체크
   list.querySelectorAll('.item').forEach(row => {
-    row.onclick = () => toggleItem(key, row.dataset.id);
+    row.onclick = e => {
+      if (e.target.closest('[data-guide]') || e.target.closest('.it-main')) {
+        openGuide(key, row.dataset.id);
+        return;
+      }
+      toggleItem(key, row.dataset.id);
+    };
   });
 }
 
@@ -302,6 +314,73 @@ $('#timerDone').onclick = () => {
   renderToday();
   toast('완료로 표시했습니다.');
 };
+
+/* ------------------------------------------------------------------ */
+/* 동작 가이드 시트                                                     */
+/* ------------------------------------------------------------------ */
+function openGuide(part, id) {
+  const it = (state.routine[part] || []).find(x => x.id === id);
+  if (!it) return;
+  const partInfo = PARTS.find(p => p.key === part) || PARTS[0];
+  const g = findGuide(it);
+  const guide = g || FALLBACK_GUIDE;
+  state.guide = { part, id };
+
+  $('#guideFocus').textContent = g ? `${partInfo.emoji} ${guide.focus}` : `${partInfo.emoji} ${partInfo.name} · ${guide.focus}`;
+  $('#guideTitle').textContent = g ? guide.title : it.name;
+  $('#guideArt').innerHTML = guide.art('gd');
+  $('#guideCaption').textContent = (!g && it.note) ? `메모: ${it.note}` : guide.caption;
+  $('#guideMeta').innerHTML = [itemMeta(it), it.note || '']
+    .filter(Boolean).map(t => `<span>${escapeHtml(t)}</span>`).join('');
+  $('#guideSteps').innerHTML = guide.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('');
+  $('#guideCautions').innerHTML = guide.cautions.map(s => `<li>${escapeHtml(s)}</li>`).join('');
+  $('#guideTip').textContent = guide.tip || '';
+  $('#guideTip').classList.toggle('hidden', !guide.tip);
+
+  const on = !!dayOf(todayKey()).done[part][id];
+  $('#guideDone').textContent = on ? '완료 취소' : '완료 체크';
+  $('#guideTimer').classList.toggle('hidden', it.kind !== 'time');
+  $('#guideAnalyze').classList.toggle('hidden', guide.id !== 'g6');
+
+  const back = $('#guideBack');
+  back.classList.remove('hidden');
+  const body = $('#guideBody');
+  if (body) body.scrollTop = 0;
+}
+
+function closeGuide() {
+  $('#guideBack').classList.add('hidden');
+  state.guide = null;
+}
+
+$('#guideClose').onclick = closeGuide;
+$('#guideBack').onclick = e => { if (e.target.id === 'guideBack') closeGuide(); };
+$('#guideDone').onclick = () => {
+  const g = state.guide;
+  if (!g) return;
+  const key = todayKey();
+  const day = dayOf(key);
+  const wasOn = !!day.done[g.part][g.id];
+  if (wasOn) delete day.done[g.part][g.id]; else day.done[g.part][g.id] = true;
+  syncCompleteFlags(key);
+  renderToday();
+  toast(wasOn ? '완료를 취소했습니다.' : '완료로 표시했습니다.');
+  closeGuide();
+};
+$('#guideTimer').onclick = () => {
+  const g = state.guide;
+  if (!g) return;
+  const { part, id } = g;
+  closeGuide();
+  openTimer(part, id);
+};
+$('#guideAnalyze').onclick = () => { closeGuide(); show('analyze'); };
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#guideBack').classList.contains('hidden')) { closeGuide(); return; }
+  if (state.timer) { closeTimer(); return; }
+  if (!$('#sheetBack').classList.contains('hidden')) $('#sheetBack').classList.add('hidden');
+});
 
 /* ------------------------------------------------------------------ */
 /* 기록(캘린더)                                                        */

@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="하루루틴">
-<link rel="stylesheet" href="./styles.css?v=14">
+<link rel="stylesheet" href="./styles.css?v=15">
 </head>
 <body>
 <div id="app">
@@ -399,6 +399,36 @@
   </div>
 </div>
 
+<!-- 동작 가이드 시트 -->
+<div class="sheet-back hidden" id="guideBack">
+  <div class="sheet guide-sheet" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <div class="sheet-head gd-top">
+      <div class="gd-title">
+        <small id="guideFocus">동작 가이드</small>
+        <b id="guideTitle">—</b>
+      </div>
+      <button class="icon-btn" id="guideClose" aria-label="닫기">✕</button>
+    </div>
+    <div class="gd-body" id="guideBody">
+      <div class="gd-artwrap" id="guideArt"></div>
+      <p class="gd-caption" id="guideCaption"></p>
+      <div class="gd-meta" id="guideMeta"></div>
+      <h3 class="gd-h">따라 하기</h3>
+      <ol class="gd-steps" id="guideSteps"></ol>
+      <div class="gd-warn">
+        <div class="gd-warn-h">⚠️ 주의사항</div>
+        <ul id="guideCautions"></ul>
+      </div>
+      <p class="gd-tip" id="guideTip"></p>
+    </div>
+    <div class="gd-actions">
+      <button class="ghost hidden" id="guideAnalyze">📹 AI 분석 열기</button>
+      <button class="ghost hidden" id="guideTimer">⏱ 타이머 시작</button>
+      <button class="primary" id="guideDone">완료 체크</button>
+    </div>
+  </div>
+</div>
+
 <!-- 타이머 -->
 <div class="sheet-back hidden" id="timerBack">
   <div class="timer-card">
@@ -419,6 +449,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busyText">분석 중…</span></div>
 
-<script type="module" src="./app.js?v=14"></script>
+<script type="module" src="./app.js?v=15"></script>
 </body>
 </html>
