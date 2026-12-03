@@ -16,7 +16,7 @@
   --blue:#7fb3e8;
   --radius:16px;
   --safe-b:env(safe-area-inset-bottom, 0px);
-  --tabbar-h:76px;
+  --tabbar-h:69px;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--text)}
@@ -332,12 +332,15 @@ input[type=text],#memo{
   border-top:1px solid rgba(30,58,44,.8);
 }
 .tabbar button{
-  flex:1;max-width:190px;background:none;border:0;display:flex;flex-direction:column;align-items:center;
-  gap:3px;font-size:15px;color:var(--dim);padding:6px 0;border-radius:10px;
+  flex:1;max-width:190px;background:none;border:0;display:flex;align-items:center;justify-content:center;
+  min-height:52px;font-size:19px;font-weight:700;letter-spacing:-.2px;line-height:1.2;
+  color:var(--dim);padding:6px 4px;border-radius:12px;position:relative;
 }
-.tabbar button span{font-size:25px;line-height:1.12;filter:grayscale(.55) opacity(.8)}
-.tabbar button.on{color:var(--gold)}
-.tabbar button.on span{filter:none}
+.tabbar button.on{color:var(--gold);background:rgba(233,196,106,.10)}
+.tabbar button.on::after{
+  content:"";position:absolute;left:50%;bottom:6px;transform:translateX(-50%);
+  width:24px;height:3px;border-radius:2px;background:var(--gold);
+}
 
 /* ---------- 토스트 / 로딩 ---------- */
 .toast{

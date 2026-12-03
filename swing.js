@@ -6,7 +6,7 @@ import {
   summarize, compare, buildAnalysis, trajectoryStats,
   detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame,
   wristSpeeds, gaugeRows, trendSeries
-} from './analysis.js?v=17';
+} from './analysis.js?v=18';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
