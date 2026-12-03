@@ -6,7 +6,7 @@ import {
   summarize, compare, buildAnalysis, trajectoryStats,
   detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame,
   wristSpeeds, gaugeRows, trendSeries
-} from './analysis.js?v=16';
+} from './analysis.js?v=17';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -994,7 +994,7 @@ function renderAnalysis() {
 /* ------------------------------------------------------------------ */
 /* 그래프 (직접 그린 SVG — 외부 라이브러리 없음)                        */
 /* ------------------------------------------------------------------ */
-const CH_W = 320, CH_H = 132;
+const CH_W = 320, CH_H = 150;
 const PH_META = {
   address: { name: '어드레스', color: '#2fbf7f' },
   top: { name: '톱', color: '#e9c46a' },
@@ -1005,7 +1005,7 @@ const PH_META = {
 /** ① 손목 높이(금색)·속도(초록) 곡선 + 4구간 마커. 탭하면 그 시점으로 이동 */
 function timelineSVG(phases, series, domain) {
   const [t0, t1] = domain;
-  const padL = 5, padR = 5, padT = 16, padB = 16;
+  const padL = 5, padR = 5, padT = 20, padB = 24;
   const iw = CH_W - padL - padR, ih = CH_H - padT - padB;
   const pts = (series || []).filter(s => s && Number.isFinite(s.t) && Number.isFinite(s.wy) && s.t >= t0 - 1e-6 && s.t <= t1 + 1e-6);
   const X = t => padL + clamp((t - t0) / Math.max(t1 - t0, 1e-4), 0, 1) * iw;
@@ -1033,7 +1033,7 @@ function timelineSVG(phases, series, domain) {
   const ticks = [0, 0.5, 1].map(f => {
     const t = t0 + (t1 - t0) * f;
     const anchor = f === 0 ? 'start' : f === 1 ? 'end' : 'middle';
-    return `<text class="ch-tick" x="${X(t).toFixed(1)}" y="${CH_H - 4}" text-anchor="${anchor}">${t.toFixed(1)}s</text>`;
+    return `<text class="ch-tick" x="${X(t).toFixed(1)}" y="${CH_H - 8}" text-anchor="${anchor}">${t.toFixed(1)}s</text>`;
   }).join('');
   const note = pts.length < 2
     ? `<text class="ch-tick" x="${CH_W / 2}" y="${padT + ih / 2}" text-anchor="middle">영상을 자동 추정하면 손목 곡선이 그려집니다</text>`
@@ -1083,7 +1083,7 @@ function gaugesHTML(rows) {
 function trendSVG(phases) {
   const pts = trendSeries(phases);
   if (pts.length < 2) return '<p class="hint">구간을 2개 이상 잡으면 흐름이 그려집니다.</p>';
-  const w = CH_W, h = 116, padL = 10, padR = 10, padT = 16, padB = 20;
+  const w = CH_W, h = 140, padL = 32, padR = 32, padT = 20, padB = 28;
   const iw = w - padL - padR, ih = h - padT - padB;
   const n = pts.length;
   const X = i => padL + (n === 1 ? iw / 2 : iw * i / (n - 1));
@@ -1096,12 +1096,14 @@ function trendSVG(phases) {
   const Yh = v => padT + ih - (v - hdMin) / Math.max(hdMax - hdMin, 1e-4) * ih;
   const line = (vals, Y, cls) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(vals[i]).toFixed(1)}`).join(' ');
   const dots = (vals, Y, cls) => pts.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(vals[i]).toFixed(1)}" r="2.6" class="${cls}-dot"/>`).join('');
-  const labels = pts.map((p, i) => `<text class="ch-tick" x="${X(i).toFixed(1)}" y="${h - 6}" text-anchor="middle">${p.name}</text>`).join('');
-  const spineVals = pts.map((p, i) => `<text class="ch-val ch-val-sp" x="${X(i).toFixed(1)}" y="${(Ys(sp[i]) - 6).toFixed(1)}" text-anchor="middle">${sp[i].toFixed(0)}°</text>`).join('');
-  const headVals = pts.map((p, i) => `<text class="ch-val ch-val-hd" x="${X(i).toFixed(1)}" y="${(Yh(hd[i]) + 12).toFixed(1)}" text-anchor="middle">${hd[i] >= 0 ? '+' : ''}${hd[i].toFixed(0)}%</text>`).join('');
+  const labels = pts.map((p, i) => `<text class="ch-tick" x="${X(i).toFixed(1)}" y="${h - 8}" text-anchor="middle">${p.name}</text>`).join('');
+  // 값 라벨은 금색(척추각)=점 위, 초록(머리 높이)=점 아래 기본. 위·아래 끝에 붙으면 반대로.
+  const axisY = padT + ih;
+  const spineVals = pts.map((p, i) => `<text class="ch-val ch-val-sp" x="${X(i).toFixed(1)}" y="${(Ys(sp[i]) < padT + 12 ? Ys(sp[i]) + 16 : Ys(sp[i]) - 8).toFixed(1)}" text-anchor="middle">${sp[i].toFixed(0)}°</text>`).join('');
+  const headVals = pts.map((p, i) => `<text class="ch-val ch-val-hd" x="${X(i).toFixed(1)}" y="${(Yh(hd[i]) > axisY - 12 ? Yh(hd[i]) - 9 : Yh(hd[i]) + 16).toFixed(1)}" text-anchor="middle">${hd[i] >= 0 ? '+' : ''}${hd[i].toFixed(0)}%</text>`).join('');
   return `<svg class="ch-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="4구간 자세 흐름 그래프">
-    <text class="ch-tick" x="${padL}" y="10">척추각(°)</text>
-    <text class="ch-tick" x="${w - padR}" y="10" text-anchor="end">머리 높이 변화(%)</text>
+    <text class="ch-tick" x="${padL}" y="13">척추각(°)</text>
+    <text class="ch-tick" x="${w - padR}" y="13" text-anchor="end">머리 높이 변화(%)</text>
     <path d="${line(sp, Ys)}" class="ch-spine"/>${dots(sp, Ys, 'ch-spine')}
     <path d="${line(hd, Yh)}" class="ch-head"/>${dots(hd, Yh, 'ch-head')}
     ${spineVals}${headVals}${labels}
@@ -1277,7 +1279,7 @@ function renderRecent() {
   }
   el.innerHTML = recs.slice(0, 3).map(r => `
     <button class="recent-item" data-open="${r.id}">
-      <div class="recent-thumbs">${['address', 'top', 'impact', 'finish'].map(k => r.phases?.[k]?.thumb ? `<img src="${r.phases[k].thumb}" alt="">` : '<span class="no" style="width:30px;height:38px;border-radius:5px;background:#0a1712;border:1px solid #172c22;display:block"></span>').join('')}</div>
+      <div class="recent-thumbs">${['address', 'top', 'impact', 'finish'].map(k => r.phases?.[k]?.thumb ? `<img src="${r.phases[k].thumb}" alt="">` : '<span class="no" style="width:34px;height:44px;border-radius:5px;background:#0a1712;border:1px solid #172c22;display:block"></span>').join('')}</div>
       <div class="recent-info">
         <b>${r.club} · ${r.angle}</b>
         <small>${fmtDate(r.ts)}${r.memo ? ' · ' + escapeHtml(r.memo) : ''}</small>
@@ -1414,9 +1416,9 @@ function drawDetailTrace(r) {
   ctx.stroke();
   ctx.fillStyle = '#2fbf7f'; ctx.beginPath(); ctx.arc(sx(pts[0].x), sy(pts[0].y), 5, 0, 7); ctx.fill();
   ctx.fillStyle = '#e5736a'; ctx.beginPath(); ctx.arc(sx(pts[pts.length - 1].x), sy(pts[pts.length - 1].y), 5, 0, 7); ctx.fill();
-  ctx.fillStyle = '#8fae9f'; ctx.font = '11px sans-serif';
-  ctx.fillText('시작', sx(pts[0].x) + 8, sy(pts[0].y) - 6);
-  ctx.fillText('끝', sx(pts[pts.length - 1].x) + 8, sy(pts[pts.length - 1].y) - 6);
+  ctx.fillStyle = '#8fae9f'; ctx.font = '14px sans-serif';
+  ctx.fillText('시작', sx(pts[0].x) + 10, sy(pts[0].y) - 8);
+  ctx.fillText('끝', sx(pts[pts.length - 1].x) + 10, sy(pts[pts.length - 1].y) - 8);
 }
 
 function openCompare() {
