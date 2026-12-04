@@ -2,8 +2,8 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=18';
-import { findGuide, FALLBACK_GUIDE } from './guides.js?v=18';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=19';
+import { findGuide, FALLBACK_GUIDE } from './guides.js?v=19';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -385,7 +385,7 @@ $('#guideTimer').onclick = () => {
 $('#guideAnalyze').onclick = () => { hideGuide(); show('analyze'); };
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  if (nav.overlay) closeOverlay();
+  if (curEntry().o) closeOverlay();
 });
 
 /* ------------------------------------------------------------------ */
@@ -612,33 +612,38 @@ $('#btnRoutineGuide').onclick = () => show('guide');
 /* ------------------------------------------------------------------ */
 /* 화면 전환 + 뒤로 가기(히스토리)                                       */
 /* ------------------------------------------------------------------
- * 폰의 뒤로 가기(브라우저 popstate)가 "전 단계"가 되도록, 화면 한 칸마다
- * 히스토리 항목을 하나씩 쌓습니다.
- *   · 창(가이드 시트·항목 편집·타이머)이 열려 있으면 뒤로 가기 → 그 창만 닫힌다
- *   · AI 스윙 화면 · 기록 · 루틴 탭 → 뒤로 가기 → 오늘 탭
- *   · 오늘 탭에서 열린 창도 없으면 → 기본 뒤로 가기(앱 종료)
- * 탭끼리 옮겨 다니는 것은 같은 층이라 항목을 쌓지 않고 바꿔 넣습니다(replace).
+ * 폰의 뒤로 가기(브라우저 popstate) = "전 단계". 화면 한 칸마다 히스토리
+ * 항목을 하나씩 쌓고, 뒤로 가기에서는 그 항목에 적어 둔 칸 번호대로
+ * 화면을 되돌립니다.
+ *   · 창(동작 가이드 시트·항목 편집·타이머)이 열려 있으면 → 그 창만 닫힌다
+ *   · 다른 화면에서 왔으면 → 그 화면(직전 탭 · 상세 · 오늘)으로 돌아간다
+ *   · 오늘 탭 맨 처음에서 → 앱을 닫지 않고 "한 번 더 누르면 종료됩니다"
+ *     안내만 띄운다(2초 안에 한 번 더 누르면 종료).
+ * 화면 목록(stack)과 히스토리 항목을 1:1로 두고, popstate 에서는 state 에
+ * 적힌 칸 번호만 보고 맞춥니다 — popstate 안에서 다시 pushState 하지 않으므로
+ * 뒤로 가기가 스스로 항목을 쌓는 일(재귀)은 없습니다.
  */
-const LEVEL = { today: 0, records: 1, routine: 1, analyze: 1, guide: 1, detail: 2, compare: 2 };
+const ENTRY_VIEWS = ['today', 'records', 'routine', 'analyze', 'guide', 'detail', 'compare'];
 const TAB_OF_VIEW = {
   today: 'today', records: 'records', routine: 'routine',
   analyze: 'today', detail: 'records', compare: 'records', guide: 'routine'
 };
-const nav = { depth: 0, view: 'today', overlay: null };   // 지금 히스토리 항목의 상태
-let pendingView = null;                                    // 여러 칸 물러난 뒤 보여 줄 화면
+const stack = [{ v: 'today', o: null }];   // 지금까지 쌓은 화면(히스토리 항목과 1:1)
+const EXIT_WAIT = 2000;                    // "한 번 더"로 인정하는 시간(ms)
+let exitArmedAt = 0;
 
-const navState = (depth, view, overlay = null) => ({ hr: { d: depth, v: view, o: overlay } });
+const navState = (i, v, o = null) => ({ hr: { i, v, o } });
+const TRAP_STATE = { hr: { trap: true } };  // 앱 첫 항목 앞의 안전판 — 여기까지 오면 종료 가드
+const curEntry = () => stack[stack.length - 1] || { v: 'today', o: null };
 
 function pushEntry(view, overlay = null) {
-  nav.depth += 1;
-  nav.view = view;
-  nav.overlay = overlay;
-  history.pushState(navState(nav.depth, view, overlay), '', location.href);
+  stack.push({ v: view, o: overlay });
+  history.pushState(navState(stack.length - 1, view, overlay), '', location.href);
 }
 function replaceEntry(view, overlay = null) {
-  nav.view = view;
-  nav.overlay = overlay;
-  history.replaceState(navState(nav.depth, view, overlay), '', location.href);
+  if (!stack.length) stack.push({ v: view, o: overlay });
+  else stack[stack.length - 1] = { v: view, o: overlay };
+  history.replaceState(navState(stack.length - 1, view, overlay), '', location.href);
 }
 
 /** 창(오버레이)을 화면에서만 닫는다. 히스토리는 호출한 쪽이 맞춘다. */
@@ -650,15 +655,16 @@ function hideOverlays() {
 
 /** 창 열기 — 자리가 비어 있으면 한 칸 쌓고, 다른 창이 열려 있으면 그 자리를 바꿔 쓴다. */
 function openOverlay(name) {
-  const had = !!nav.overlay;
+  const here = curEntry();
+  const had = !!here.o;
   hideOverlays();
-  if (had) replaceEntry(nav.view, name);
-  else pushEntry(nav.view, name);
+  if (had) replaceEntry(here.v, name);
+  else pushEntry(here.v, name);
 }
 
 /** 창 닫기(UI 버튼·배경 탭·Esc) — 화면을 닫고 히스토리도 한 칸 물러난다. */
 function closeOverlay() {
-  if (!nav.overlay) { hideOverlays(); return; }
+  if (!curEntry().o) { hideOverlays(); return; }
   hideOverlays();
   history.back();
 }
@@ -675,34 +681,48 @@ function renderView(view) {
   if (view === 'routine') renderEditor();
 }
 
-/** 화면 이동. 위층으로 가면 쌓고, 같은 층은 바꿔 넣고, 아래층은 물러난다. */
+/**
+ * 화면 이동. 이미 지나온 화면이면 그리로 물러나고(히스토리 go), 처음 가는
+ * 화면이면 한 칸 쌓는다. 같은 화면을 다시 부르면 아무것도 쌓지 않는다.
+ */
 export function show(view, opts = {}) {
-  if (LEVEL[view] === undefined) view = 'today';
-  if (view === nav.view && !nav.overlay) { renderView(view); return; }
-  if (opts.replace) { hideOverlays(); replaceEntry(view); renderView(view); return; }
-  if (nav.overlay) { hideOverlays(); replaceEntry(view); renderView(view); return; }
-  const to = LEVEL[view];
-  const from = LEVEL[nav.view];
-  if (to > from) { pushEntry(view); renderView(view); return; }
-  if (to === from) { replaceEntry(view); renderView(view); return; }
-  const steps = nav.depth - to;
-  if (steps <= 0) { replaceEntry(view); renderView(view); return; }
-  pendingView = view;                 // popstate 에서 이 화면으로 맞춘다
-  history.go(-steps);
+  if (!ENTRY_VIEWS.includes(view)) view = 'today';
+  exitArmedAt = 0;                                                             // 화면을 옴기면 "한 번 더"는 처음부터
+  const here = curEntry();
+  if (here.o) { hideOverlays(); replaceEntry(view); renderView(view); return; }  // 창 위에서 다른 화면으로
+  if (view === here.v) { renderView(view); return; }
+  if (!opts.push) {
+    for (let i = stack.length - 2; i >= 0; i--) {
+      if (stack[i].v === view) { history.go(i - (stack.length - 1)); return; }
+    }
+  }
+  pushEntry(view);
+  renderView(view);
+}
+
+/** 앱 첫 항목(안전판)까지 물러났을 때 — 바로 닫지 않고 한 번 더 누르기를 기다린다. */
+function armExit() {
+  hideOverlays();
+  if (Date.now() < exitArmedAt) { history.back(); return; }   // 두 번째 → 앱 종료
+  exitArmedAt = Date.now() + EXIT_WAIT;
+  toast('한 번 더 누르면 종료됩니다', EXIT_WAIT);
+  stack.length = 0;
+  stack.push({ v: 'today', o: null });
+  history.pushState(navState(0, 'today'), '', location.href);  // 앱 위에 오늘 화면을 다시 올린다
+  renderView('today');
 }
 
 window.addEventListener('popstate', e => {
   const s = e.state && e.state.hr;
-  if (!s) return;                     // 앱 첫 항목보다 앞 — 브라우저 기본 동작(종료)
-  const prevView = nav.view;
-  nav.depth = s.d;
-  nav.view = s.v;
-  nav.overlay = s.o || null;
-  if (!nav.overlay) hideOverlays();   // 창이 있던 단계에서 돌아오면 창은 닫힌 상태
-  const want = pendingView;
-  pendingView = null;
-  if (want && want !== nav.view) { replaceEntry(want); renderView(want); return; }
-  if (nav.view !== prevView) renderView(nav.view);
+  if (!s) { renderView(curEntry().v); return; }   // 상태를 모르는 항목 — 화면은 그대로
+  if (s.trap) { armExit(); return; }              // 앱 첫 항목보다 앞 = 종료 가드
+  const i = Number(s.i) || 0;
+  exitArmedAt = 0;
+  const prev = curEntry();
+  const entry = { v: ENTRY_VIEWS.includes(s.v) ? s.v : 'today', o: s.o || null };
+  stack.splice(i, stack.length, entry);           // 이 칸 위로 쌓여 있던 화면은 버린다
+  if (!entry.o) hideOverlays();                   // 창이 있던 칸에서 돌아오면 창은 닫힌 상태
+  if (entry.v !== prev.v) renderView(entry.v);
 });
 
 $$('#tabbar button').forEach(b => b.onclick = () => show(b.dataset.tab));
@@ -754,5 +774,16 @@ initSwing({
 renderToday();
 renderCalendar();
 renderEditor();
-history.replaceState(navState(0, 'today'), '', location.href);   // 첫 항목 = 오늘 탭
+const boot = history.state && history.state.hr;
+if (boot && !boot.trap) {
+  // 같은 문서를 새로고친 경우 — 이 항목을 오늘 화면으로 다시 쓰고, 아래 안전판은 그대로 둔다
+  stack.length = 0;
+  stack.push({ v: 'today', o: null });
+  history.replaceState(navState(0, 'today'), '', location.href);
+} else {
+  history.replaceState(TRAP_STATE, '', location.href);          // 첫 항목 = 종료 가드(안전판)
+  stack.length = 0;
+  stack.push({ v: 'today', o: null });
+  history.pushState(navState(0, 'today'), '', location.href);   // 지금 화면 = 오늘 탭
+}
 renderView('today');

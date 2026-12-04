@@ -6,7 +6,7 @@ import {
   summarize, compare, buildAnalysis, trajectoryStats,
   detectSwing, pickAddressFrame, pickTopFrame, pickImpactFrame, pickFinishFrame,
   wristSpeeds, gaugeRows, trendSeries
-} from './analysis.js?v=18';
+} from './analysis.js?v=19';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1611,6 +1611,11 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 
 export function showSwingView(view) {
   if (view !== 'analyze') stopPlayback();
+  // 비교 화면에서 뒤로 가기로 돌아오면 비교 모드(두 개 선택)를 끊고 평소 목록으로
+  if (view !== 'compare' && state.compareMode && state.cmpSel.length >= 2) {
+    state.compareMode = false;
+    state.cmpSel = [];
+  }
   if (view === 'records') renderRecords();
 }
 export function renderSwingRecords() { renderRecords(); }

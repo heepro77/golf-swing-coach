@@ -1,17 +1,17 @@
 /* 하루 운동 루틴 — 오프라인 지원 서비스워커
  * 코드(html/js/css/json)는 네트워크 우선, 이미지·모델은 캐시 우선.
  * 앱을 고치면 CACHE 버전을 올리면 예전 캐시가 정리됩니다. */
-const CACHE = 'hr-v18';
+const CACHE = 'hr-v19';
 const GUIDE_ART = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6']
   .map(id => `./assets/guides/${id}.webp`);
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=18',
-  './app.js?v=18',
-  './swing.js?v=18',
-  './analysis.js?v=18',
-  './guides.js?v=18',
+  './styles.css?v=19',
+  './app.js?v=19',
+  './swing.js?v=19',
+  './analysis.js?v=19',
+  './guides.js?v=19',
   ...GUIDE_ART,
   './manifest.webmanifest',
   './icons/favicon.svg',

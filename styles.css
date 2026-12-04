@@ -347,6 +347,7 @@ input[type=text],#memo{
   position:fixed;left:50%;bottom:calc(var(--tabbar-h) + 24px + var(--safe-b));transform:translate(-50%,12px);
   background:rgba(20,40,30,.97);border:1px solid var(--line2);color:var(--text);
   padding:11px 16px;border-radius:12px;font-size:15px;max-width:88vw;text-align:center;
+  width:max-content;
   opacity:0;pointer-events:none;transition:.2s;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.4);
 }
 .toast.show{opacity:1;transform:translate(-50%,0)}
