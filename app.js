@@ -2,8 +2,8 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=19';
-import { findGuide, FALLBACK_GUIDE } from './guides.js?v=19';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=20';
+import { findGuide, FALLBACK_GUIDE } from './guides.js?v=20';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -36,6 +36,11 @@ const DEFAULT_ROUTINE = {
     { id: 'b3', name: '런지 (제자리)', kind: 'reps', target: 8, sets: 2, note: '한 발씩' },
     { id: 'b4', name: '플랭크', kind: 'time', target: 30, sets: 3, note: '허리 꺾이지 않게' },
     { id: 'b5', name: '데드버그', kind: 'reps', target: 10, sets: 2, note: '허리 바닥에 붙이고' },
+    { id: 'r1', name: '턱 당기기 (친턱)', kind: 'reps', target: 10, sets: 1, note: '5초 유지' },
+    { id: 'r2', name: '견갑골 모으기 (W자 조이기)', kind: 'reps', target: 10, sets: 1, note: '5초 유지' },
+    { id: 'r3', name: '맥켄지 신전 (엎드려 버티기)', kind: 'reps', target: 5, sets: 1, note: '10초 유지' },
+    { id: 'r4', name: '버드독', kind: 'reps', target: 8, sets: 2, note: '좌우 각 5초 유지' },
+    { id: 'r5', name: '브릿지', kind: 'reps', target: 10, sets: 1, note: '5초 유지' },
     { id: 'b6', name: '빠르게 걷기', kind: 'time', target: 1200, sets: 1, note: '공원 한 바퀴' }
   ],
   golf: [

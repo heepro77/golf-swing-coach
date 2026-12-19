@@ -7,19 +7,21 @@ import { GUIDES, FALLBACK_GUIDE, GUIDE_IDS, findGuide, guideFor } from '../guide
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** app.js 의 DEFAULT_ROUTINE 과 같은 18개 항목 */
-const DEFAULT_IDS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
+/** app.js 의 DEFAULT_ROUTINE 과 같은 23개 항목 */
+const DEFAULT_IDS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'r1', 'r2', 'r3', 'r4', 'r5', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
 
 const DEFAULT_NAMES = {
   m1: '발목 돌리기', m2: '종아리 벽 밀기 스트레칭', m3: '아킬레스건 부드럽게 늘리기',
   m4: '고관절 90/90 스트레칭', m5: '흉추 회전 (포암 롤링)', m6: '가슴·어깨 열기',
   b1: '맨몸 스쿼트', b2: '카프레이즈 (뒤꿈치 들기)', b3: '런지 (제자리)',
   b4: '플랭크', b5: '데드버그', b6: '빠르게 걷기',
+  r1: '턱 당기기 (친턱)', r2: '견갑골 모으기 (W자 조이기)', r3: '맥켄지 신전 (엎드려 버티기)',
+  r4: '버드독', r5: '브릿지',
   g1: '어드레스 셋업', g2: '하프 스윙', g3: '풀 스윙', g4: '빈 스윙 (천천히)',
   g5: '퍼팅 연습', g6: 'AI 스윙 자세 체크'
 };
 
-test('기본 루틴 18개 항목 모두 동작 가이드가 있다', () => {
+test('기본 루틴 23개 항목 모두 동작 가이드가 있다', () => {
   for (const id of DEFAULT_IDS) {
     assert.ok(GUIDES[id], `${id} 가이드 없음`);
     assert.equal(GUIDES[id].id, id);
@@ -116,5 +118,16 @@ test('직접 추가한 항목은 기본 안내로 안전하게 대체된다', ()
 test('가이드 id 는 서로 겹치지 않고 형식이 맞는다', () => {
   const ids = Object.values(GUIDES).map(g => g.id);
   assert.equal(new Set(ids).size, ids.length);
-  for (const id of ids) assert.match(id, /^[mbg]\d$/);
+  for (const id of ids) assert.match(id, /^[mbgr]\d$/);
+});
+
+test('디스크 재활 5종은 기본운동 루틴(app.js)에 들어 있고 공통 안전 주의를 담았다', () => {
+  const appSrc = readFileSync(join(ROOT, 'app.js'), 'utf8');
+  for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
+    assert.ok(appSrc.includes(`id: '${id}'`), `DEFAULT_ROUTINE 에 ${id} 없음`);
+  }
+  const common = '통증이 팔이나 다리로 뻗치거나 저리는 느낌이 들면 해당 동작은 즉시 중단하세요.';
+  for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
+    assert.ok(GUIDES[id].cautions.includes(common), `${id} 공통 안전 주의 없음`);
+  }
 });
