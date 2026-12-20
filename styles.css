@@ -503,6 +503,7 @@ input[type=text],#memo{
 .dot{width:5px;height:5px;border-radius:50%;background:#223c2e;display:inline-block}
 .dot.m.on{background:#e9c46a}
 .dot.b.on{background:#2fbf7f}
+.dot.r.on{background:#b58cf0}
 .dot.g.on{background:#7fb3e8}
 .dot.all{background:#e9c46a;width:6px;height:6px}
 .cal-legend{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--dim)}

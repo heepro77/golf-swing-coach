@@ -7,8 +7,8 @@ import { GUIDES, FALLBACK_GUIDE, GUIDE_IDS, findGuide, guideFor } from '../guide
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** app.js 의 DEFAULT_ROUTINE 과 같은 23개 항목 */
-const DEFAULT_IDS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'r1', 'r2', 'r3', 'r4', 'r5', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
+/** app.js 의 DEFAULT_ROUTINE 과 같은 24개 항목 */
+const DEFAULT_IDS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'r1', 'r2', 'r3', 'r4', 'r5', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'];
 
 const DEFAULT_NAMES = {
   m1: '발목 돌리기', m2: '종아리 벽 밀기 스트레칭', m3: '아킬레스건 부드럽게 늘리기',
@@ -18,10 +18,10 @@ const DEFAULT_NAMES = {
   r1: '턱 당기기 (친턱)', r2: '견갑골 모으기 (W자 조이기)', r3: '맥켄지 신전 (엎드려 버티기)',
   r4: '버드독', r5: '브릿지',
   g1: '어드레스 셋업', g2: '하프 스윙', g3: '풀 스윙', g4: '빈 스윙 (천천히)',
-  g5: '퍼팅 연습', g6: 'AI 스윙 자세 체크'
+  g5: '퍼팅 연습', g6: 'AI 스윙 자세 체크', g7: '어프로치 연습'
 };
 
-test('기본 루틴 23개 항목 모두 동작 가이드가 있다', () => {
+test('기본 루틴 24개 항목 모두 동작 가이드가 있다', () => {
   for (const id of DEFAULT_IDS) {
     assert.ok(GUIDES[id], `${id} 가이드 없음`);
     assert.equal(GUIDES[id].id, id);
@@ -121,13 +121,33 @@ test('가이드 id 는 서로 겹치지 않고 형식이 맞는다', () => {
   for (const id of ids) assert.match(id, /^[mbgr]\d$/);
 });
 
-test('디스크 재활 5종은 기본운동 루틴(app.js)에 들어 있고 공통 안전 주의를 담았다', () => {
+test('디스크 재활 5종은 재활 파트로 분리되고 공통 안전 주의를 담았고, 골프연습에 어프로치 연습이 있다', () => {
   const appSrc = readFileSync(join(ROOT, 'app.js'), 'utf8');
+  const part = key => {
+    const head = `\n  ${key}: [`;
+    const start = appSrc.indexOf(head);
+    const end = appSrc.indexOf('\n  ]', start);
+    assert.ok(start >= 0 && end > start, `DEFAULT_ROUTINE 에 ${key} 파트가 없음`);
+    return appSrc.slice(start + head.length, end);
+  };
+  const basic = part('basic');
+  const rehab = part('rehab');
+  const golf = part('golf');
   for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
-    assert.ok(appSrc.includes(`id: '${id}'`), `DEFAULT_ROUTINE 에 ${id} 없음`);
+    assert.ok(rehab.includes(`id: '${id}'`), `재활 파트에 ${id} 없음`);
+    assert.ok(!basic.includes(`id: '${id}'`), `기본운동에 ${id} 가 남아 있음`);
   }
+  assert.ok(golf.includes("id: 'g7'") && golf.includes("name: '어프로치 연습'"), '골프연습에 어프로치 연습(g7) 없음');
+  assert.ok(golf.indexOf("id: 'g7'") < golf.indexOf("id: 'g6'"), 'g6(AI 스윙 체크)는 어프로치 뒤에 있어야 함');
+  assert.ok(appSrc.includes("key: 'rehab', emoji:"), 'PARTS 에 재활 파트 없음');
   const common = '통증이 팔이나 다리로 뻗치거나 저리는 느낌이 들면 해당 동작은 즉시 중단하세요.';
   for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
     assert.ok(GUIDES[id].cautions.includes(common), `${id} 공통 안전 주의 없음`);
   }
+});
+
+test('어프로치 연습은 이름·별칭으로도 가이드를 찾는다', () => {
+  assert.equal(GUIDES.g7.title, '어프로치 연습');
+  assert.equal(findGuide({ id: 'cxyz', name: '어프로치 연습' }).id, 'g7');
+  assert.equal(findGuide({ id: 'cxyz', name: '어프로치' }).id, 'g7');
 });

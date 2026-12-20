@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>하루 운동 루틴 — 스트레칭·기본운동·골프연습</title>
-<meta name="description" content="아침 스트레칭·기본운동·골프연습을 하루 루틴으로 체크하고, AI 스윙 자세 분석까지 한 앱에서. 기록은 기기에만 저장됩니다.">
+<title>하루 운동 루틴 — 스트레칭·기본운동·재활·골프연습</title>
+<meta name="description" content="아침 스트레칭·기본운동·재활·골프연습을 하루 루틴으로 체크하고, AI 스윙 자세 분석까지 한 앱에서. 기록은 기기에만 저장됩니다.">
 <meta name="theme-color" content="#07130f">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="하루루틴">
-<link rel="stylesheet" href="./styles.css?v=20">
+<link rel="stylesheet" href="./styles.css?v=21">
 </head>
 <body>
 <div id="app">
@@ -81,6 +81,20 @@
         <p class="part-note">무릎·발목에 무리 없는 범위에서. 세트 사이 60초 휴식.</p>
       </div>
 
+      <!-- 재활 -->
+      <div class="card part" data-part="rehab">
+        <div class="part-head">
+          <div class="ph-l">
+            <span class="ph-emoji">🩺</span>
+            <div><b>재활</b><small id="cnt-rehab">0 / 0</small></div>
+          </div>
+          <div class="ph-right"><span class="ph-pct" id="pct-rehab">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
+        </div>
+        <div class="pbar"><i id="bar-rehab"></i></div>
+        <div class="items" id="list-rehab"></div>
+        <p class="part-note">허리·목 디스크 재활 운동입니다. 통증이 팔·다리로 뻗치거나 저리면 즉시 중단하세요.</p>
+      </div>
+
       <!-- 골프연습 -->
       <div class="card part" data-part="golf">
         <div class="part-head">
@@ -119,6 +133,7 @@
         <div class="cal-legend">
           <span><i class="dot m"></i>아침</span>
           <span><i class="dot b"></i>기본</span>
+          <span><i class="dot r"></i>재활</span>
           <span><i class="dot g"></i>골프</span>
           <span><i class="dot all"></i>올클리어</span>
         </div>
@@ -152,6 +167,7 @@
       <div class="chips" id="editTabs">
         <button class="chip on" data-edit="morning">🌅 아침 스트레칭</button>
         <button class="chip" data-edit="basic">💪 기본운동</button>
+        <button class="chip" data-edit="rehab">🩺 재활</button>
         <button class="chip" data-edit="golf">⛳ 골프연습</button>
       </div>
       <div class="card">
@@ -450,6 +466,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busyText">분석 중…</span></div>
 
-<script type="module" src="./app.js?v=20"></script>
+<script type="module" src="./app.js?v=21"></script>
 </body>
 </html>
