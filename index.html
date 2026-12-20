@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="하루루틴">
-<link rel="stylesheet" href="./styles.css?v=21">
+<link rel="stylesheet" href="./styles.css?v=22">
 </head>
 <body>
 <div id="app">
@@ -48,9 +48,23 @@
           </div>
           <div class="th-msg">
             <b id="todayMsgTitle">시작해 볼까요?</b>
-            <p id="todayMsgBody">아침 스트레칭부터 하나씩 체크해 보세요.</p>
+            <p id="todayMsgBody">재활부터 하나씩 체크해 보세요.</p>
           </div>
         </div>
+      </div>
+
+      <!-- 재활 -->
+      <div class="card part" data-part="rehab">
+        <div class="part-head">
+          <div class="ph-l">
+            <span class="ph-emoji">🩺</span>
+            <div><b>재활</b><small id="cnt-rehab">0 / 0</small></div>
+          </div>
+          <div class="ph-right"><span class="ph-pct" id="pct-rehab">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
+        </div>
+        <div class="pbar"><i id="bar-rehab"></i></div>
+        <div class="items" id="list-rehab"></div>
+        <p class="part-note">허리·목 디스크 재활 운동입니다. 통증이 팔·다리로 뻗치거나 저리면 즉시 중단하세요.</p>
       </div>
 
       <!-- 아침 스트레칭 -->
@@ -79,20 +93,6 @@
         <div class="pbar"><i id="bar-basic"></i></div>
         <div class="items" id="list-basic"></div>
         <p class="part-note">무릎·발목에 무리 없는 범위에서. 세트 사이 60초 휴식.</p>
-      </div>
-
-      <!-- 재활 -->
-      <div class="card part" data-part="rehab">
-        <div class="part-head">
-          <div class="ph-l">
-            <span class="ph-emoji">🩺</span>
-            <div><b>재활</b><small id="cnt-rehab">0 / 0</small></div>
-          </div>
-          <div class="ph-right"><span class="ph-pct" id="pct-rehab">0%</span><button class="ph-more" data-jump="routine" aria-label="루틴 편집">⋯</button></div>
-        </div>
-        <div class="pbar"><i id="bar-rehab"></i></div>
-        <div class="items" id="list-rehab"></div>
-        <p class="part-note">허리·목 디스크 재활 운동입니다. 통증이 팔·다리로 뻗치거나 저리면 즉시 중단하세요.</p>
       </div>
 
       <!-- 골프연습 -->
@@ -131,9 +131,9 @@
         </div>
         <div class="cal-grid" id="calGrid"></div>
         <div class="cal-legend">
+          <span><i class="dot r"></i>재활</span>
           <span><i class="dot m"></i>아침</span>
           <span><i class="dot b"></i>기본</span>
-          <span><i class="dot r"></i>재활</span>
           <span><i class="dot g"></i>골프</span>
           <span><i class="dot all"></i>올클리어</span>
         </div>
@@ -165,9 +165,9 @@
     <section id="view-routine" class="view hidden">
       <div class="bar"><h2>루틴 편집</h2><span class="bar-right"><button class="link" id="btnRoutineGuide">촬영 팁·설정 ›</button></span></div>
       <div class="chips" id="editTabs">
-        <button class="chip on" data-edit="morning">🌅 아침 스트레칭</button>
+        <button class="chip on" data-edit="rehab">🩺 재활</button>
+        <button class="chip" data-edit="morning">🌅 아침 스트레칭</button>
         <button class="chip" data-edit="basic">💪 기본운동</button>
-        <button class="chip" data-edit="rehab">🩺 재활</button>
         <button class="chip" data-edit="golf">⛳ 골프연습</button>
       </div>
       <div class="card">
@@ -466,6 +466,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busyText">분석 중…</span></div>
 
-<script type="module" src="./app.js?v=21"></script>
+<script type="module" src="./app.js?v=22"></script>
 </body>
 </html>

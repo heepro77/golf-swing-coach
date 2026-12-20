@@ -2,8 +2,8 @@
  * app.js — 하루 운동 루틴 (아침 스트레칭 · 기본운동 · 재활 · 골프연습)
  * 골프 스윙 AI 분석은 swing.js 가 담당하고, 이 파일이 루틴·기록·편집과 화면 전환을 맡습니다.
  */
-import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=21';
-import { findGuide, FALLBACK_GUIDE } from './guides.js?v=21';
+import { initSwing, showSwingView, renderSwingRecords } from './swing.js?v=22';
+import { findGuide, FALLBACK_GUIDE } from './guides.js?v=22';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -12,12 +12,12 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const LS_ROUTINE = 'hr.routine.v1';
 const LS_ROUTINE_VER = 'hr.routine.ver';
 const LS_DAYS = 'hr.days.v1';
-const ROUTINE_VERSION = 2;
+const ROUTINE_VERSION = 3;
 
 const PARTS = [
+  { key: 'rehab', emoji: '🩺', name: '재활' },
   { key: 'morning', emoji: '🌅', name: '아침 스트레칭' },
   { key: 'basic', emoji: '💪', name: '기본운동' },
-  { key: 'rehab', emoji: '🩺', name: '재활' },
   { key: 'golf', emoji: '⛳', name: '골프연습' }
 ];
 
@@ -54,7 +54,7 @@ const DEFAULT_ROUTINE = {
     { id: 'g3', name: '풀 스윙', kind: 'reps', target: 30, sets: 1, note: '템포 일정하게' },
     { id: 'g4', name: '빈 스윙 (천천히)', kind: 'reps', target: 15, sets: 1, note: '근육 기억' },
     { id: 'g5', name: '퍼팅 연습', kind: 'time', target: 600, sets: 1, note: '3m 거리 위주' },
-    { id: 'g7', name: '어프로치 연습', kind: 'reps', target: 20, sets: 1, note: '핀 1m 안에 붙이기' },
+    { id: 'g7', name: '어프로치 연습', kind: 'reps', target: 50, sets: 12, note: '10~120m · 10m 단위 50개씩 (총 600개)' },
     { id: 'g6', name: 'AI 스윙 자세 체크', kind: 'check', target: 1, sets: 1, note: '영상 1개 분석' }
   ]
 };
@@ -86,28 +86,48 @@ function loadRoutine() {
   const ver = Number(loadJSON(LS_ROUTINE_VER, 1)) || 1;
   if (ver >= ROUTINE_VERSION) return r;
 
-  // v1 → v2: 기본운동에 섞여 있던 디스크 재활(r1~r5)을 '재활' 파트로 분리하고
-  // 골프연습에 '어프로치 연습'(g7)을 넣는다. 사용자가 고친 이름·메모·순서는 그대로 둔다.
-  const rehabIds = new Set(DEFAULT_ROUTINE.rehab.map(i => i.id));
-  const moved = [];
-  for (const p of PARTS) {
-    if (p.key === 'rehab') continue;
-    r[p.key] = r[p.key].filter(it => {
-      if (rehabIds.has(it.id)) { moved.push(it); return false; }
-      return true;
-    });
+  if (ver < 2) {
+    // v1 → v2: 기본운동에 섞여 있던 디스크 재활(r1~r5)을 '재활' 파트로 분리하고
+    // 골프연습에 '어프로치 연습'(g7)을 넣는다. 사용자가 고친 이름·메모·순서는 그대로 둔다.
+    const rehabIds = new Set(DEFAULT_ROUTINE.rehab.map(i => i.id));
+    const moved = [];
+    for (const p of PARTS) {
+      if (p.key === 'rehab') continue;
+      r[p.key] = r[p.key].filter(it => {
+        if (rehabIds.has(it.id)) { moved.push(it); return false; }
+        return true;
+      });
+    }
+    for (const it of moved) if (!r.rehab.some(x => x.id === it.id)) r.rehab.push(it);
+    for (const def of DEFAULT_ROUTINE.rehab) {
+      if (!r.rehab.some(x => x.id === def.id)) r.rehab.push(structuredClone(def));
+    }
+    const approach = DEFAULT_ROUTINE.golf.find(i => i.id === 'g7');
+    if (approach && !r.golf.some(x => x.id === 'g7' || x.name === approach.name)) {
+      const aiIdx = r.golf.findIndex(x => x.id === 'g6');
+      if (aiIdx >= 0) r.golf.splice(aiIdx, 0, structuredClone(approach));
+      else r.golf.push(structuredClone(approach));
+    }
+    routineMigrated = true;
   }
-  for (const it of moved) if (!r.rehab.some(x => x.id === it.id)) r.rehab.push(it);
-  for (const def of DEFAULT_ROUTINE.rehab) {
-    if (!r.rehab.some(x => x.id === def.id)) r.rehab.push(structuredClone(def));
+
+  if (ver < 3) {
+    // v2 → v3: 어프로치 연습(g7)을 '10~120m · 10m 단위 50개씩'으로 바꾼다.
+    // 직전(v2) 기본값 그대로인 폰만 갱신하고, 사용자가 직접 고친 항목은 건드리지 않는다.
+    const prev = { name: '어프로치 연습', kind: 'reps', target: 20, sets: 1, note: '핀 1m 안에 붙이기' };
+    const g7 = r.golf.find(x => x.id === 'g7');
+    const untouched = g7 && g7.name === prev.name && g7.kind === prev.kind &&
+      Number(g7.target) === prev.target && Number(g7.sets || 1) === prev.sets && g7.note === prev.note;
+    if (untouched) {
+      const next = DEFAULT_ROUTINE.golf.find(i => i.id === 'g7');
+      g7.kind = next.kind;
+      g7.target = next.target;
+      g7.sets = next.sets;
+      g7.note = next.note;
+      routineMigrated = true;
+    }
   }
-  const approach = DEFAULT_ROUTINE.golf.find(i => i.id === 'g7');
-  if (approach && !r.golf.some(x => x.id === 'g7' || x.name === approach.name)) {
-    const aiIdx = r.golf.findIndex(x => x.id === 'g6');
-    if (aiIdx >= 0) r.golf.splice(aiIdx, 0, structuredClone(approach));
-    else r.golf.push(structuredClone(approach));
-  }
-  routineMigrated = true;
+
   saveJSON(LS_ROUTINE, r);
   saveJSON(LS_ROUTINE_VER, ROUTINE_VERSION);
   return r;
@@ -137,7 +157,7 @@ function migrateTodayRehabChecks() {
 const state = {
   routine: loadRoutine(),
   days: loadJSON(LS_DAYS, {}),
-  editPart: 'morning',
+  editPart: 'rehab',
   calYear: new Date().getFullYear(),
   calMonth: new Date().getMonth(),
   sheet: null,
@@ -256,13 +276,13 @@ function renderToday() {
   if (pct === 100) {
     msgT.textContent = '오늘 루틴 완료! 🎉';
     msgB.textContent = '수고했어요. 내일도 이 흐름으로 이어가요.';
-  } else if (st.parts.morning.pct === 100) {
-    msgT.textContent = '몸이 풀렸습니다 👍';
-    msgB.textContent = PARTS.filter(p => p.key !== 'morning')
+  } else if (st.parts.rehab.pct === 100) {
+    msgT.textContent = '재활 끝냈습니다 👍';
+    msgB.textContent = PARTS.filter(p => p.key !== 'rehab')
       .map(p => `${p.name} ${st.parts[p.key].done}/${st.parts[p.key].total}`).join(' · ');
   } else if (pct === 0) {
     msgT.textContent = '시작해 볼까요?';
-    msgB.textContent = '아침 스트레칭부터 하나씩 체크해 보세요.';
+    msgB.textContent = '재활부터 하나씩 체크해 보세요.';
   } else {
     msgT.textContent = '조금씩 채워지는 중';
     msgB.textContent = `${st.total - st.done}개 남았습니다.`;

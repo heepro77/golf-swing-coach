@@ -151,3 +151,17 @@ test('어프로치 연습은 이름·별칭으로도 가이드를 찾는다', ()
   assert.equal(findGuide({ id: 'cxyz', name: '어프로치 연습' }).id, 'g7');
   assert.equal(findGuide({ id: 'cxyz', name: '어프로치' }).id, 'g7');
 });
+
+test('어프로치 연습은 10~120m 10m 단위 50개씩(12세트), 재활이 첫 파트이고 루틴 버전은 3이다', () => {
+  const appSrc = readFileSync(join(ROOT, 'app.js'), 'utf8');
+  const g7 = (appSrc.match(/\{ id: 'g7'[^\n]*\}/) || [''])[0];
+  assert.match(g7, /target: 50, sets: 12/, 'g7 목표 50회 × 12세트');
+  assert.match(g7, /note: '10~120m[^']*'/, 'g7 메모에 10~120m 범위');
+  assert.ok(GUIDES.g7.steps.some(s => s.includes('120m') && s.includes('10m')), '가이드 단계에 10~120m 거리 안내');
+  assert.ok(GUIDES.g7.steps.some(s => s.includes('50개')), '가이드 단계에 50개씩 안내');
+  assert.match(appSrc, /const ROUTINE_VERSION = 3;/);
+  const parts = appSrc.slice(appSrc.indexOf('const PARTS = ['), appSrc.indexOf('];', appSrc.indexOf('const PARTS = [')));
+  const order = ["key: 'rehab'", "key: 'morning'", "key: 'basic'", "key: 'golf'"].map(k => parts.indexOf(k));
+  assert.ok(order.every(i => i >= 0), 'PARTS 4개 파트');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, '파트 순서: 재활 → 아침 → 기본 → 골프');
+});
